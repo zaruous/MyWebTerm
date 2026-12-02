@@ -33,8 +33,11 @@ const FLUSH_BYTES = 64 * 1024;
 const META_INTERVAL_MS = 250;
 const CWD_TIMEOUT_MS = 2000;
 
-function defaultShell() {
+import { insideHome } from './accounts.js';
+
+function defaultShell(account) {
   if (process.env.WEBXTERM_SHELL) return process.env.WEBXTERM_SHELL;
+  if (account?.separated) return account.shell;
   if (process.platform === 'win32') return 'powershell.exe';
   return process.env.SHELL || '/bin/bash';
 }
@@ -50,9 +53,10 @@ function defaultArgs(shell) {
 // 셸에 넘길 환경: 서버 설정(비밀값 포함)과 systemd 내부 변수는 빼고, 터미널/로캘 변수를 채운다.
 // PORT/HOST 를 남기면 터미널에서 띄운 다른 개발 서버가 webxterm 포트를 쓰려 하므로 함께 뺀다.
 const HIDDEN_ENV = /^(GITLAB_|WEBXTERM_)|^(PORT|HOST|INVOCATION_ID|JOURNAL_STREAM|NOTIFY_SOCKET|MANAGERPID|SYSTEMD_EXEC_PID|WATCHDOG_PID|WATCHDOG_USEC)$/;
-function shellEnv() {
+function shellEnv(account) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (!HIDDEN_ENV.test(k)) env[k] = v;
+  if (account?.separated) Object.assign(env, { HOME: account.home, USER: account.name, LOGNAME: account.name, SHELL: account.shell });
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
   // 로캘이 비어 있으면(최소 환경의 서비스) 한글이 깨지므로 UTF-8 로 둔다. 로그인 셸이 /etc/profile 등에서 다시 덮을 수 있다.
@@ -63,8 +67,8 @@ function shellEnv() {
 // 시작 폴더: 절대 경로로 바꾸고, 없거나 폴더가 아니면 홈 폴더로 대신한다(오류 대신 폴백).
 // 실제로 쓰인 경로는 info().cwd 로 클라이언트에 돌아간다.
 // 비동기 + 시간 제한: 응답 없는 네트워크 드라이브 등에서 이벤트 루프(모든 사용자)가 멈추지 않게, 시간을 넘기면 홈으로 대신한다.
-export async function resolveCwd(cwd, timeoutMs = CWD_TIMEOUT_MS) {
-  const home = os.homedir();
+export async function resolveCwd(cwd, account, timeoutMs = CWD_TIMEOUT_MS) {
+  const home = account?.home ?? os.homedir();
   if (typeof cwd !== 'string' || !cwd.trim()) return home;
   let p = cwd.trim();
   if (p === '~') p = home;
@@ -74,16 +78,18 @@ export async function resolveCwd(cwd, timeoutMs = CWD_TIMEOUT_MS) {
   const timeout = new Promise((r) => { timer = setTimeout(r, timeoutMs, null); });
   const st = await Promise.race([fs.promises.stat(p).catch(() => null), timeout]);
   clearTimeout(timer);
-  return st?.isDirectory() ? p : home;
+  if (!st?.isDirectory()) return home;
+  return (await insideHome(account, p)) ? p : home; // 분리 계정: 홈 밖은 홈으로
 }
 
 class Session extends EventEmitter {
-  constructor({ name, cwd, cols = 120, rows = 30, shell, args, scrollback }) {
+  constructor({ name, cwd, cols = 120, rows = 30, shell, args, scrollback, account }) {
     super();
     this.id = randomUUID();
+    this.owner = account?.key ?? 'local'; // 이 터미널의 주인(목록·열기·이름 변경·종료는 주인만)
     this.name = name;
     this.cwd = cwd; // SessionManager.create 가 resolveCwd 로 확인한 경로
-    this.shell = shell || defaultShell();
+    this.shell = shell || defaultShell(account);
     this.createdAt = Date.now();
     this.lastActivity = Date.now();
     this.exited = false;
@@ -103,7 +109,10 @@ class Session extends EventEmitter {
     this.outLen = 0;
     this.flushTimer = null;
 
-    this.pty = pty.spawn(this.shell, args ?? defaultArgs(this.shell), { name: 'xterm-256color', cols, rows, cwd: this.cwd, env: shellEnv() });
+    this.pty = pty.spawn(this.shell, args ?? defaultArgs(this.shell), {
+      name: 'xterm-256color', cols, rows, cwd: this.cwd, env: shellEnv(account),
+      ...(account?.separated ? { uid: account.uid, gid: account.gid } : {}),
+    });
     this.pty.onData((data) => {
       this.lastActivity = Date.now();
       this.backlog += data.length;
@@ -205,49 +214,61 @@ export class SessionManager extends EventEmitter {
   constructor({ scrollback = 10000, maxSessions = 30 } = {}) {
     super();
     this.sessions = new Map();
-    this.counter = 0;
+    this.counters = new Map(); // 주인별 '터미널 N' 번호
     this.scrollback = scrollback;
-    this.maxSessions = maxSessions;
-    this.creating = 0; // cwd 확인을 기다리는 생성 요청(동시 요청이 상한을 넘지 않도록 자리 예약)
+    this.maxSessions = maxSessions; // 서버 전체 상한
+    this.creating = new Map(); // 주인별 cwd 확인 대기 중인 생성 요청(동시 요청이 상한을 넘지 않도록 자리 예약)
   }
 
-  list() {
-    return [...this.sessions.values()].map((s) => s.info()).sort((a, b) => a.createdAt - b.createdAt);
+  // 변경 알림에는 주인을 붙여, 이벤트 소켓이 자기 터미널 것만 받게 한다
+  notify(type, s, extra = {}) { this.emit('change', { type, owner: s.owner, ...(type === 'remove' ? { id: s.id } : { session: s.info() }), ...extra }); }
+
+  list(owner) {
+    return [...this.sessions.values()].filter((s) => owner == null || s.owner === owner)
+      .map((s) => s.info()).sort((a, b) => a.createdAt - b.createdAt);
   }
+
+  count(owner) { let n = 0; for (const s of this.sessions.values()) if (s.owner === owner) n++; return n; }
 
   get(id) { return this.sessions.get(id); }
+  /** 주인의 터미널만 돌려준다(남의 것이면 없는 것과 같다) */
+  getOwned(id, owner) { const s = this.sessions.get(id); return s && s.owner === owner ? s : undefined; }
 
-  /** 세션을 만든다. 상한에 걸리면 null. */
+  /** 세션을 만든다. opts.account = 셸 계정(accounts.js), opts.limit = 주인별 상한. 상한에 걸리면 null. */
   async create(opts = {}) {
-    const max = Math.min(this.maxSessions, opts.limit ?? Infinity);
-    if (this.sessions.size + this.creating >= max) return null;
-    this.creating += 1;
+    const owner = opts.account?.key ?? 'local';
+    const pending = this.creating.get(owner) || 0;
+    let total = 0; for (const n of this.creating.values()) total += n;
+    if (this.sessions.size + total >= this.maxSessions) return null;
+    if (this.count(owner) + pending >= (opts.limit ?? Infinity)) return null;
+    this.creating.set(owner, pending + 1);
     let cwd;
-    try { cwd = await resolveCwd(opts.cwd); } finally { this.creating -= 1; }
-    this.counter += 1;
-    const s = new Session({ ...opts, cwd, scrollback: this.scrollback, name: opts.name?.trim() || `터미널 ${this.counter}` });
+    try { cwd = await resolveCwd(opts.cwd, opts.account); } finally { this.creating.set(owner, (this.creating.get(owner) || 1) - 1); }
+    const no = (this.counters.get(owner) || 0) + 1;
+    this.counters.set(owner, no);
+    const s = new Session({ ...opts, cwd, scrollback: this.scrollback, name: opts.name?.trim() || `터미널 ${no}` });
     this.sessions.set(s.id, s);
     // 활동(출력)마다 목록을 알리면 과하므로 meta 변경만 알린다
-    s.on('meta', () => this.emit('change', { type: 'update', session: s.info() }));
-    this.emit('change', { type: 'create', session: s.info() });
+    s.on('meta', () => this.notify('update', s));
+    this.notify('create', s);
     return s;
   }
 
-  rename(id, name) {
-    const s = this.sessions.get(id);
+  rename(id, name, owner) {
+    const s = this.getOwned(id, owner);
     if (!s) return null;
     s.name = String(name).trim().slice(0, 80) || s.name;
-    this.emit('change', { type: 'update', session: s.info() });
+    this.notify('update', s);
     return s;
   }
 
-  remove(id) {
-    const s = this.sessions.get(id);
+  remove(id, owner) {
+    const s = owner === undefined ? this.sessions.get(id) : this.getOwned(id, owner);
     if (!s) return false;
     for (const c of s.clients) c.close();
     s.kill();
     this.sessions.delete(id);
-    this.emit('change', { type: 'remove', id });
+    this.notify('remove', s);
     return true;
   }
 

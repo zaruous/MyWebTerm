@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
 import { SessionManager, intEnv } from './sessions.js';
+import { initAccounts, describeAccounts, accountFor, ownerKey } from './accounts.js';
 import { handleDirs } from './dirs.js';
 import { handleSettings, userSettings } from './settings.js';
 import { initAuth, authenticate, handleAuthRoute, sameOrigin, stripBase, bindSocket, htmlHeaders, commonHeaders } from './auth.js';
@@ -21,6 +22,7 @@ let setupError = null; // 필수 설정 누락·잘못된 값 → 설정 안내 
 try {
   MAX_SESSIONS = intEnv('WEBXTERM_MAX_SESSIONS', 1, 200, 30);
   SCROLLBACK = intEnv('WEBXTERM_SCROLLBACK', 1000, 100000, 10000);
+  if (initAccounts()) console.log(`[shell] 터미널 셸 계정: ${describeAccounts()}`); // WEBXTERM_SHELL_USER
 } catch (e) { setupError = e; }
 const MAX_SNAPSHOT_LINES = SCROLLBACK;
 // 클라이언트로 보낼 데이터가 이만큼 밀리면(네트워크가 느리거나 멈춘 클라이언트) 연결을 끊는다.
@@ -144,20 +146,24 @@ async function api(req, res, pathname, user) {
   const id = parts[2];
   if (req.method !== 'GET' && !sameOrigin(req)) return json(res, 403, { error: 'bad origin' });
 
-  if (!id && req.method === 'GET') return json(res, 200, manager.list());
+  const owner = ownerKey(user);
+  if (!id && req.method === 'GET') return json(res, 200, manager.list(owner));
   if (!id && req.method === 'POST') {
     const body = await readBody(req);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'bad body' });
     // 사용자 설정 '최대 터미널 수'(기본 10)와 서버 상한 중 작은 값
     const limit = Math.min(MAX_SESSIONS, (await userSettings(user)).maxTerminals);
     const full = () => json(res, 429, { error: `터미널은 최대 ${limit}개까지 열 수 있습니다 (설정 > 새 터미널 > 최대 터미널 수)` });
-    if (manager.sessions.size >= limit) return full();
+    if (manager.count(owner) >= limit) return full();
+    let account;
+    try { account = accountFor(user); } catch (e) { console.error('[shell] 셸 계정 준비 실패:', e.message); return json(res, 500, { error: '터미널 계정을 준비하지 못했습니다' }); }
     const int = (v, lo, hi, d) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.trunc(v))) : d);
     const s = await manager.create({
       name: typeof body.name === 'string' ? body.name.slice(0, 80) : undefined,
       cwd: typeof body.cwd === 'string' ? body.cwd : undefined,
       cols: int(body.cols, 2, 1000, 120), rows: int(body.rows, 2, 500, 30),
       limit,
+      account,
     });
     if (!s) return full(); // cwd 확인을 기다리는 사이 다른 요청이 자리를 채운 경우
     return json(res, 201, s.info());
@@ -165,11 +171,11 @@ async function api(req, res, pathname, user) {
   if (id && req.method === 'PATCH') {
     const body = await readBody(req);
     if (typeof body?.name !== 'string') return json(res, 400, { error: 'bad body' });
-    const s = manager.rename(id, body.name);
+    const s = manager.rename(id, body.name, owner);
     return s ? json(res, 200, s.info()) : json(res, 404, { error: 'no session' });
   }
   if (id && req.method === 'DELETE') {
-    return manager.remove(id) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'no session' });
+    return manager.remove(id, owner) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'no session' });
   }
   return json(res, 405, { error: 'method not allowed' });
 }
@@ -183,7 +189,10 @@ const server = http.createServer(async (req, res) => {
     if (await handleAuthRoute(req, res, pathname)) return; // login, auth/*, api/me
     const user = await authenticate(req, res);
     if (!user) return; // authenticate가 응답(리다이렉트/401)을 처리
-    if (await handleDirs(req, res, pathname, url.searchParams, json)) return;
+    if (pathname === '/api/dirs') {
+      let account; try { account = accountFor(user); } catch { return json(res, 500, { error: '터미널 계정을 준비하지 못했습니다' }); }
+      if (await handleDirs(req, res, pathname, url.searchParams, json, account)) return;
+    }
     if (await handleSettings(req, res, pathname, user, json)) return;
     if (pathname.startsWith('/api/')) return await api(req, res, pathname, user);
     return await serveStatic(req, res, pathname);
@@ -247,7 +256,7 @@ function attachTerminal(ws, session) {
     close() { ws.close(4000, 'session removed'); },
   };
   session.clients.add(client);
-  manager.emit('change', { type: 'update', session: session.info() });
+  manager.notify('update', session);
   if (session.exited) client.exit(session.exitCode);
 
   ws.on('message', (raw) => {
@@ -275,13 +284,13 @@ function attachTerminal(ws, session) {
   ws.on('close', () => {
     clearInterval(lagTimer);
     session.clients.delete(client);
-    if (manager.get(session.id)) manager.emit('change', { type: 'update', session: session.info() });
+    if (manager.get(session.id)) manager.notify('update', session);
   });
 }
 
-function attachEvents(ws) {
-  send(ws, { type: 'list', sessions: manager.list() });
-  const onChange = (ev) => send(ws, ev);
+function attachEvents(ws, owner) {
+  send(ws, { type: 'list', sessions: manager.list(owner) });
+  const onChange = (ev) => { if (ev.owner !== owner) return; const { owner: _o, ...msg } = ev; send(ws, msg); };
   manager.on('change', onChange);
   ws.on('close', () => manager.off('change', onChange));
 }
@@ -301,10 +310,10 @@ async function upgrade(req, socket, head, reject) {
   if (!user) return reject(401, 'Unauthorized');
 
   if (pathname === '/ws/events') {
-    return wss.handleUpgrade(req, socket, head, (ws) => { heartbeat(ws); bindSocket(user, ws); attachEvents(ws); });
+    return wss.handleUpgrade(req, socket, head, (ws) => { heartbeat(ws); bindSocket(user, ws); attachEvents(ws, ownerKey(user)); });
   }
   if (pathname === '/ws/term') {
-    const session = manager.get(url.searchParams.get('id'));
+    const session = manager.getOwned(url.searchParams.get('id'), ownerKey(user)); // 남의 터미널은 없는 것과 같다
     if (!session) return reject(404, 'Not Found');
     return wss.handleUpgrade(req, socket, head, (ws) => { heartbeat(ws); bindSocket(user, ws); attachTerminal(ws, session); });
   }
@@ -317,7 +326,7 @@ setInterval(() => {
   for (const s of manager.sessions.values()) {
     if (s.lastActivity > (s._notified || 0) && now - s.lastActivity < 1500) {
       s._notified = now;
-      manager.emit('change', { type: 'activity', id: s.id, at: s.lastActivity });
+      manager.emit('change', { type: 'activity', owner: s.owner, id: s.id, at: s.lastActivity });
     }
   }
 }, 1000).unref();

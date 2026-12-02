@@ -42,7 +42,9 @@ npm run dev:web      # vite 개발 서버 http://localhost:5173 (API/WS 는 7681
 | `WEBXTERM_ALLOWED_ORIGINS` | | Origin 추가 허용 목록 (보통 비움) |
 | `WEBXTERM_SHELL` | `$SHELL` 또는 `/bin/bash` | 셸. bash/zsh/sh/fish 등은 로그인 셸(`-l`)로 실행 |
 | `WEBXTERM_SCROLLBACK` | `10000` | 세션당 서버 보관 스크롤백 줄 수 (1000~100000, 범위 밖·숫자 아님이면 시작 거부). 꽉 찬 세션 ≈ 35MB(160칸·10000줄) |
-| `WEBXTERM_MAX_SESSIONS` | `30` | 최대 터미널 세션 수 (1~200, 범위 밖·숫자 아님이면 시작 거부) |
+| `WEBXTERM_MAX_SESSIONS` | `30` | 서버 전체 최대 터미널 세션 수 (1~200, 범위 밖·숫자 아님이면 시작 거부). 사용자별 상한은 설정의 "최대 터미널 수" |
+| `WEBXTERM_SHELL_USER` | (비어 있음) | Linux 전용, 서버는 root. `term_{id}` 면 GitLab 사용자마다 권한 없는 계정(`term_<id>`, uid 10000+id, 홈 `/home/term_<id>` 700)을 만들어 그 권한으로 셸을 띄운다. 고정 이름이면 그 계정 하나를 쓴다. 비우면 서버와 같은 사용자 |
+| `WEBXTERM_DATA_DIR` | `~/.config/webxterm` | 사용자 설정·배경 이미지 저장 위치 |
 
 터미널 셸에는 `GITLAB_*`, `WEBXTERM_*`, `HOST`, `PORT`, systemd 내부 변수를 넘기지 않는다.
 `LANG` 이 비어 있으면 `C.UTF-8` 로 채운다.
@@ -80,6 +82,8 @@ WEBXTERM_ALLOWED_USERS=<사용자명>,id:<숫자 ID>
 | GitLab 사용자명 | GitLab 계정 이름 | 로그인 허용 판단 (`WEBXTERM_ALLOWED_USERS=<사용자명>`) |
 | GitLab 숫자 ID | GitLab 이 계정마다 붙이는 바뀌지 않는 번호 | 로그인 허용 판단(`id:<숫자>`), 사용자 설정 저장 파일 이름(`settings/u<숫자>.json`) |
 | `sid` | webxterm 이 로그인 성공 때마다 새로 만드는 무작위 값. 쿠키 `webxterm_sid` 에 서명과 함께 저장 | "이 브라우저는 로그인했다"는 확인. 로그아웃·만료(기본 12시간)·서버 재시작 시 폐기 |
+
+터미널은 주인(로그인한 GitLab 사용자)별로 나뉜다. 목록에는 자기 터미널만 보이고, 열기·이름 변경·종료도 주인만 할 수 있다.
 
 흐름: GitLab 로그인 → 서버가 GitLab 에서 사용자명·숫자 ID 를 받아 허용 목록과 비교 → 통과하면 새 `sid` 발급 →
 이후 요청은 `sid` 로 로그인 여부만 확인한다. `sid` 는 매번 바뀌므로 허용 대상을 정하는 데 쓰지 않는다.

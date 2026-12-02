@@ -22,16 +22,31 @@ services:
     environment:
       - HOST=0.0.0.0
       - PORT=7681
+      - WEBXTERM_SHELL_USER=term_{id}   # GitLab 사용자마다 권한 없는 계정 term_<id>, 작업 공간은 자기 홈만
+      - WEBXTERM_DATA_DIR=/data
     volumes:
-      - webxterm-home:/home/node   # 사용자 설정·배경·셸 기록 유지
+      - webxterm-data:/data        # 서버 데이터(사용자 설정·배경), root 전용
+      - webxterm-homes:/home       # 사용자별 작업 공간(/home/term_<id>)·셸 기록
       - ../secrets/tools:/opt/tools:ro
       - ../secrets/tools/profile.sh:/etc/profile.d/zz-tools.sh:ro
-      # PC 폴더를 컨테이너 셸에서 보려면 예: - E:/git:/home/node/git
+      # PC 폴더를 컨테이너 셸에서 보려면 예: - E:/git:/home/term_1/git
     secrets:
       - tools_key
       - tools_target
     extra_hosts:
       - host.docker.internal:host-gateway
+    # 서버는 root 지만 권한은 셸 계정 전환(SETUID/SETGID), 셸 정리(KILL), 작업 공간 읽기(DAC_READ_SEARCH),
+    # 새 계정 홈 소유권 지정(CHOWN)만 남긴다
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - KILL
+      - DAC_READ_SEARCH
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   tailscale:
@@ -61,4 +76,5 @@ secrets:
 
 volumes:
   ts-state:
-  webxterm-home:
+  webxterm-data:
+  webxterm-homes:

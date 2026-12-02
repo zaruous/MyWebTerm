@@ -5,13 +5,14 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { insideHome } from './accounts.js';
 
 const MAX_ENTRIES = 2000;
 const isWin = process.platform === 'win32';
 
-export function expandHome(p) {
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(os.homedir(), p.slice(2));
+export function expandHome(p, home = os.homedir()) {
+  if (p === '~') return home;
+  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(home, p.slice(2));
   return p;
 }
 
@@ -32,13 +33,16 @@ async function statDirWithTimeout(p) {
   return ok;
 }
 
-export async function listDirs(input) {
-  const home = os.homedir();
+export async function listDirs(input, account) {
+  const home = account?.home ?? os.homedir();
+  const confined = !!account?.separated; // 분리 계정: 자기 홈 안만 보여 준다
+  if (confined && (input == null || input === '')) input = home;
   if (input === '' && isWin) return { path: '', parent: null, sep: path.sep, home, entries: await listDrives() };
   const raw = input == null ? home : input === '' ? '/' : String(input).trim();
-  const abs = path.resolve(expandHome(raw));
+  const abs = path.resolve(expandHome(raw, home));
   const st = await fs.stat(abs);
   if (!st.isDirectory()) throw Object.assign(new Error('폴더가 아닙니다'), { code: 'ENOTDIR' });
+  if (confined && !(await insideHome(account, abs))) throw Object.assign(new Error('작업 폴더 밖입니다'), { code: 'EACCES' });
 
   // opendir 로 하나씩 읽어 MAX_ENTRIES 에서 멈춘다(파일이 수십만 개인 폴더도 전부 읽지 않음)
   const dir = await fs.opendir(abs, { bufferSize: 256 });
@@ -50,6 +54,7 @@ export async function listDirs(input) {
       const isDir = d.isDirectory() || (link && await statDirWithTimeout(path.join(abs, d.name)));
       // win32 의 정션(Application Data 등 호환용 링크)도 숨김 취급해 뒤로 보낸다
       const hidden = d.name.startsWith('.') || d.name.startsWith('$') || (isWin && link);
+      if (isDir && confined && link && !(await insideHome(account, path.join(abs, d.name)))) continue; // 홈 밖을 가리키는 링크는 숨김
       if (isDir) entries.push({ name: d.name, path: path.join(abs, d.name), hidden });
       if (entries.length >= MAX_ENTRIES) break;
     }
@@ -59,7 +64,7 @@ export async function listDirs(input) {
   entries.sort((a, b) => (a.hidden - b.hidden) || collator.compare(a.name, b.name));
 
   const up = path.dirname(abs);
-  const parent = up !== abs ? up : isWin ? '' : null; // 드라이브 루트의 상위 = 드라이브 목록
+  const parent = confined && abs === home ? null : up !== abs ? up : isWin ? '' : null; // 드라이브 루트의 상위 = 드라이브 목록
   return { path: abs, parent, sep: path.sep, home, entries };
 }
 
@@ -69,11 +74,11 @@ const MESSAGES = { ENOENT: '폴더가 없습니다', ENOTDIR: '폴더가 아닙�
  * /api/dirs 요청이면 처리하고 true, 아니면 false. 인증은 호출 측(index.js)에서 먼저 끝낸다.
  * pathname: 하위 경로(base)를 뗀 경로, query: URLSearchParams, json: index.js 의 json(res, status, body)
  */
-export async function handleDirs(req, res, pathname, query, json) {
+export async function handleDirs(req, res, pathname, query, json, account) {
   if (pathname !== '/api/dirs') return false;
   if (req.method !== 'GET') { json(res, 405, { error: 'method not allowed' }); return true; }
   try {
-    json(res, 200, await listDirs(query.has('path') ? query.get('path') : null));
+    json(res, 200, await listDirs(query.has('path') ? query.get('path') : null, account));
   } catch (e) {
     json(res, 400, { error: MESSAGES[e.code] || String(e.message || e) });
   }
