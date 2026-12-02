@@ -4,6 +4,9 @@
 웹 화면(React + xterm.js + dockview)은 WebSocket 으로 붙는다. 탭/분할, 세션 이름 변경, 작업 폴더 선택, 재접속 시 화면 복원을 지원한다.
 외부 공개 시 GitLab OAuth 로그인이 필수이며, 로그인 허용 계정은 `WEBXTERM_ALLOWED_USERS` 로 지정한다.
 
+- 화면 사용법: [docs/사용자-가이드.md](docs/사용자-가이드.md)
+- 실행·업데이트·백업·사용자 추가·문제 해결·꼭 기억할 것: [docs/운영-가이드.md](docs/운영-가이드.md)
+
 ## 로컬 실행
 
 ```bash
