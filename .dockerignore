@@ -5,3 +5,7 @@ dist
 deploy/out
 .env
 *.log
+.env.*
+!.env.example
+deploy/secrets
+deploy/tailscale/.env

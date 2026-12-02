@@ -38,7 +38,7 @@ function consoleGuide(error) {
     ' 해결 방법:',
     `   1) 환경 설정 파일에 값을 채웁니다.`,
     `      - systemd 서비스: ${envFile}  (권한 600)`,
-    '      - 직접 실행: 같은 이름의 환경변수로 지정 (예시는 .env.example 참고)',
+    '      - 직접 실행(npm start): 프로젝트 폴더의 .env (예시는 .env.example 참고)',
     '   2) 로그인 허용 계정: WEBXTERM_ALLOWED_USERS=<본인 GitLab 사용자명>',
     '      사용자명은 바뀔 수 있으므로 숫자 ID 고정을 권장합니다: WEBXTERM_ALLOWED_USERS=id:<숫자 ID>',
     '      숫자 ID 확인: <GITLAB_URL>/api/v4/users?username=<사용자명>  의 "id"',

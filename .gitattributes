@@ -3,3 +3,4 @@
 *.conf text eol=lf
 .env.example text eol=lf
 deploy/Dockerfile text eol=lf
+*.ps1 text eol=crlf

@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev:server": "node --watch server/index.js --local",
+    "dev:server": "node scripts/dev-server.mjs --local",
     "dev:web": "vite",
     "build": "vite build",
-    "start": "node server/index.js",
+    "start": "node --env-file-if-exists=.env server/index.js",
     "start:local": "node server/index.js --local",
-    "check": "node --check server/index.js && node --check server/auth.js && node --check server/oauth.js && node --check server/sessions.js && node --check server/dirs.js && node --check server/settings.js && node --check server/setup-error.js"
+    "check": "node --check server/index.js && node --check server/auth.js && node --check server/oauth.js && node --check server/sessions.js && node --check server/dirs.js && node --check server/settings.js && node --check server/setup-error.js",
+    "dev:auth": "node scripts/dev-server.mjs --env-file=.env"
   },
   "dependencies": {
     "@xterm/addon-serialize": "^0.14.0",
@@ -28,6 +29,6 @@
     "vite": "^8.4.1"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.9"
   }
 }

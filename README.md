@@ -95,6 +95,33 @@ WEBXTERM_ALLOWED_USERS=<사용자명>,id:<숫자 ID>
 - `/healthz`, API, WebSocket 은 모두 503 이다. 그래서 `install.sh` 는 배포 실패로 보고 직전 릴리스로 되돌린다.
 - 값을 채운 뒤 `systemctl --user restart webxterm` 으로 다시 시작한다.
 
+## 이 PC의 터미널을 외부에서 쓰기 (Tailscale 컨테이너 + Funnel)
+
+webxterm 은 이 PC에서 직접 실행한다(터미널 = 이 PC의 셸, Windows 면 PowerShell).
+Tailscale 만 Docker 컨테이너로 띄워 `https://<이름>.<tailnet>.ts.net` 을 이 PC의 `127.0.0.1:7681` 로 연결한다.
+Funnel 을 켜므로 **인터넷에 공개**되며, GitLab 로그인(`WEBXTERM_ALLOWED_USERS`)이 유일한 방어선이다.
+
+1. Tailscale 준비 (한 번)
+   - 관리 콘솔 > DNS 에서 MagicDNS·HTTPS 인증서 사용
+   - Access controls(정책)에서 이 장치에 Funnel 허용 (`nodeAttrs` 의 `"attr": ["funnel"]`)
+   - Settings > Keys > Generate auth key (Reusable·Ephemeral 끔)
+2. 키 넣기: `deploy/tailscale/.env.example` → `deploy/tailscale/.env` 로 복사해 `TS_AUTHKEY` 채우기 (git 제외됨)
+3. webxterm `.env`
+   ```ini
+   WEBXTERM_PUBLIC_URL=https://webxterm.<tailnet>.ts.net/
+   ```
+   GitLab 애플리케이션 Redirect URI 에 `https://webxterm.<tailnet>.ts.net/auth/gitlab/callback` 추가(줄을 바꿔 여러 개 등록 가능)
+4. 실행
+   ```bash
+   npm run build && npm start                     # webxterm (이 PC)
+   docker compose -f deploy/tailscale/compose.yaml --env-file deploy/tailscale/.env up -d
+   docker logs -f webxterm-tailscale              # 로그인·인증서 상태
+   ```
+5. 확인: 휴대폰(LTE) 등 외부에서 `https://webxterm.<tailnet>.ts.net` → GitLab 로그인 → 터미널
+
+컨테이너는 `restart: unless-stopped` 라 Docker 가 켜지면 같이 뜬다. webxterm 은 PC 로그인 시 자동 실행을 따로 걸어야 한다.
+끄기: `docker compose -f deploy/tailscale/compose.yaml down` (Funnel 공개도 함께 꺼짐).
+
 ## 배포 (systemd 사용자 서비스 + nginx)
 
 서버 준비(한 번):

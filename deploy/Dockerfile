@@ -31,7 +31,7 @@ RUN npm run build && npm prune --omit=dev
 FROM node:22-bookworm-slim
 # 터미널에서 쓸 최소 도구
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates procps less curl git \
+ && apt-get install -y --no-install-recommends ca-certificates procps less curl git openssh-client nano \
  && rm -rf /var/lib/apt/lists/*
 ENV HOST=0.0.0.0 PORT=7681 SHELL=/bin/bash
 WORKDIR /app

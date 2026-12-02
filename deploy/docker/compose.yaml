@@ -1,0 +1,64 @@
+# webxterm(컨테이너 셸) + Tailscale(Funnel 공개) 한 묶음
+#   https://<TS_HOSTNAME>.<tailnet>.ts.net  →  webxterm 컨테이너:7681
+#   터미널 = 컨테이너의 bash
+#
+# 준비 (git 에 올라가지 않는 파일들)
+#   deploy/docker/.env           TS_AUTHKEY, TS_HOSTNAME          (예시: deploy/docker/.env.example)
+#   deploy/secrets/webxterm.env  webxterm 설정(GITLAB_*, WEBXTERM_*) (예시: .env.example)
+#   deploy/secrets/tools/        개인 도구(있으면 /opt/tools 로 연결, 로그인 셸 PATH 에 추가)
+#   deploy/secrets/tools_key, tools_target  개인 도구용 비밀 파일
+#
+# 실행: docker compose -f deploy/docker/compose.yaml --env-file deploy/docker/.env up -d --build
+services:
+  webxterm:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    image: webxterm:local
+    container_name: webxterm
+    init: true
+    env_file:
+      - ../secrets/webxterm.env
+    environment:
+      - HOST=0.0.0.0
+      - PORT=7681
+    volumes:
+      - webxterm-home:/home/node   # 사용자 설정·배경·셸 기록 유지
+      - ../secrets/tools:/opt/tools:ro
+      - ../secrets/tools/profile.sh:/etc/profile.d/zz-tools.sh:ro
+      # PC 폴더를 컨테이너 셸에서 보려면 예: - E:/git:/home/node/git
+    secrets:
+      - tools_key
+      - tools_target
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    restart: unless-stopped
+
+  tailscale:
+    image: tailscale/tailscale:stable
+    container_name: webxterm-tailscale
+    # Docker 안 이름은 서비스 이름(webxterm)과 달라야 한다. 같으면 프록시가 webxterm 대신 자기 자신에 붙는다.
+    # tailnet 장치 이름(주소)은 TS_HOSTNAME 이 정한다.
+    hostname: webxterm-ts
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY:?deploy/docker/.env 에 TS_AUTHKEY 를 넣으세요}
+      - TS_HOSTNAME=${TS_HOSTNAME:-webxterm}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=true
+      - TS_SERVE_CONFIG=/config/serve.json
+    volumes:
+      - ts-state:/var/lib/tailscale
+      - ./serve.json:/config/serve.json:ro
+    depends_on:
+      - webxterm
+    restart: unless-stopped
+
+secrets:
+  tools_key:
+    file: ../secrets/tools_key
+  tools_target:
+    file: ../secrets/tools_target
+
+volumes:
+  ts-state:
+  webxterm-home:
