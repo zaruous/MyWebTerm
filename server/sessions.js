@@ -1,0 +1,255 @@
+// 터미널 세션: PTY + 서버측 헤드리스 터미널(전체 스크롤백 보관).
+// 웹 클라이언트는 최근 N줄만 받고, 위로 스크롤하면 더 많은 줄을 요청한다.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import pty from 'node-pty';
+import headless from '@xterm/headless';
+import serialize from '@xterm/addon-serialize';
+
+const { Terminal } = headless;
+const { SerializeAddon } = serialize;
+
+// 정수 환경변수: 비어 있으면 기본값, 숫자가 아니거나 범위 밖이면 예외(→ index.js 가 시작 거부)
+export function intEnv(name, lo, hi, def) {
+  const raw = process.env[name];
+  if (raw == null || raw.trim() === '') return def;
+  const v = Number(raw.trim());
+  if (!/^\d+$/.test(raw.trim()) || v < lo || v > hi) throw new Error(`${name}=${raw} 은(는) ${lo}~${hi} 사이의 정수여야 합니다`);
+  return v;
+}
+
+// pty 흐름 제어: 헤드리스 터미널이 아직 처리하지 못한 출력이 HIGH 를 넘으면 pty 읽기를 멈추고 LOW 아래로 내려가면 재개한다.
+// (헤드리스 write 는 대기 데이터가 5천만 자를 넘으면 예외를 던진다 — 리눅스 pty 는 파싱보다 빨리 읽히므로 필수)
+// 클라이언트 전송 속도와는 묶지 않는다(느린 클라이언트 하나가 세션 전체를 멈추지 않도록, 느린 쪽은 index.js 에서 끊는다).
+const BACKLOG_HIGH = 2 * 1024 * 1024;
+const BACKLOG_LOW = 200 * 1024;
+// 출력 묶음 전송: 작은 pty 조각을 모아 FLUSH_MS 또는 FLUSH_BYTES 마다 한 프레임으로 보낸다
+const FLUSH_MS = 4;
+const FLUSH_BYTES = 64 * 1024;
+// 제목(meta) 변경 알림은 세션당 초당 최대 4회(마지막 값은 반드시 전달)
+const META_INTERVAL_MS = 250;
+const CWD_TIMEOUT_MS = 2000;
+
+function defaultShell() {
+  if (process.env.WEBXTERM_SHELL) return process.env.WEBXTERM_SHELL;
+  if (process.platform === 'win32') return 'powershell.exe';
+  return process.env.SHELL || '/bin/bash';
+}
+
+// Linux/macOS: 알려진 셸은 로그인 셸(-l)로 띄운다. systemd 서비스 환경은 PATH 등이 최소한이라
+// ssh 접속처럼 /etc/profile, ~/.profile(~/.bash_profile)을 읽어야 평소 쓰던 환경이 된다.
+const LOGIN_SHELLS = new Set(['bash', 'zsh', 'sh', 'dash', 'ksh', 'mksh', 'fish']);
+function defaultArgs(shell) {
+  if (process.platform === 'win32') return [];
+  return LOGIN_SHELLS.has(path.basename(shell)) ? ['-l'] : [];
+}
+
+// 셸에 넘길 환경: 서버 설정(비밀값 포함)과 systemd 내부 변수는 빼고, 터미널/로캘 변수를 채운다.
+// PORT/HOST 를 남기면 터미널에서 띄운 다른 개발 서버가 webxterm 포트를 쓰려 하므로 함께 뺀다.
+const HIDDEN_ENV = /^(GITLAB_|WEBXTERM_)|^(PORT|HOST|INVOCATION_ID|JOURNAL_STREAM|NOTIFY_SOCKET|MANAGERPID|SYSTEMD_EXEC_PID|WATCHDOG_PID|WATCHDOG_USEC)$/;
+function shellEnv() {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!HIDDEN_ENV.test(k)) env[k] = v;
+  env.TERM = 'xterm-256color';
+  env.COLORTERM = 'truecolor';
+  // 로캘이 비어 있으면(최소 환경의 서비스) 한글이 깨지므로 UTF-8 로 둔다. 로그인 셸이 /etc/profile 등에서 다시 덮을 수 있다.
+  if (process.platform !== 'win32' && !env.LANG && !env.LC_ALL && !env.LC_CTYPE) env.LANG = 'C.UTF-8';
+  return env;
+}
+
+// 시작 폴더: 절대 경로로 바꾸고, 없거나 폴더가 아니면 홈 폴더로 대신한다(오류 대신 폴백).
+// 실제로 쓰인 경로는 info().cwd 로 클라이언트에 돌아간다.
+// 비동기 + 시간 제한: 응답 없는 네트워크 드라이브 등에서 이벤트 루프(모든 사용자)가 멈추지 않게, 시간을 넘기면 홈으로 대신한다.
+export async function resolveCwd(cwd, timeoutMs = CWD_TIMEOUT_MS) {
+  const home = os.homedir();
+  if (typeof cwd !== 'string' || !cwd.trim()) return home;
+  let p = cwd.trim();
+  if (p === '~') p = home;
+  else if (/^~[\\/]/.test(p)) p = path.join(home, p.slice(2));
+  p = path.resolve(p);
+  let timer;
+  const timeout = new Promise((r) => { timer = setTimeout(r, timeoutMs, null); });
+  const st = await Promise.race([fs.promises.stat(p).catch(() => null), timeout]);
+  clearTimeout(timer);
+  return st?.isDirectory() ? p : home;
+}
+
+class Session extends EventEmitter {
+  constructor({ name, cwd, cols = 120, rows = 30, shell, args, scrollback }) {
+    super();
+    this.id = randomUUID();
+    this.name = name;
+    this.cwd = cwd; // SessionManager.create 가 resolveCwd 로 확인한 경로
+    this.shell = shell || defaultShell();
+    this.createdAt = Date.now();
+    this.lastActivity = Date.now();
+    this.exited = false;
+    this.exitCode = null;
+    this.clients = new Set();
+
+    this.term = new Terminal({ cols, rows, scrollback, allowProposedApi: true });
+    this.serializer = new SerializeAddon();
+    this.term.loadAddon(this.serializer);
+    this.lastMeta = 0;
+    this.metaTimer = null;
+    this.term.onTitleChange((t) => { this.title = t; this.emitMetaThrottled(); });
+
+    this.backlog = 0; // 헤드리스가 아직 처리하지 못한 글자 수
+    this.paused = false;
+    this.outQ = [];
+    this.outLen = 0;
+    this.flushTimer = null;
+
+    this.pty = pty.spawn(this.shell, args ?? defaultArgs(this.shell), { name: 'xterm-256color', cols, rows, cwd: this.cwd, env: shellEnv() });
+    this.pty.onData((data) => {
+      this.lastActivity = Date.now();
+      this.backlog += data.length;
+      try {
+        this.term.write(data, () => {
+          this.backlog -= data.length;
+          if (this.paused && this.backlog < BACKLOG_LOW) { this.paused = false; try { this.pty.resume(); } catch {} }
+        });
+      } catch (e) {
+        // 흐름 제어로 생기지 않아야 하지만, 생겨도 서버 전체가 죽지 않게 한다(헤드리스 스크롤백만 일부 누락)
+        this.backlog -= data.length;
+        console.error(`[session ${this.id}] 헤드리스 write 실패:`, e.message);
+      }
+      if (!this.paused && this.backlog > BACKLOG_HIGH) { this.paused = true; try { this.pty.pause(); } catch {} }
+      this.outQ.push(data);
+      this.outLen += data.length;
+      if (this.outLen >= FLUSH_BYTES) this.flushOutput();
+      else if (!this.flushTimer) this.flushTimer = setTimeout(() => this.flushOutput(), FLUSH_MS);
+    });
+    this.pty.onExit(({ exitCode }) => {
+      this.flushOutput();
+      this.exited = true;
+      this.exitCode = exitCode;
+      for (const c of this.clients) c.exit(exitCode);
+      this.emit('exit');
+      this.emitMeta();
+    });
+  }
+
+  /** 모아 둔 출력을 지금 클라이언트들에 보낸다. snapshot 요청 처리 전에도 불러 순서를 맞춘다. */
+  flushOutput() {
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
+    if (!this.outQ.length) return;
+    const d = this.outQ.length === 1 ? this.outQ[0] : this.outQ.join('');
+    this.outQ = [];
+    this.outLen = 0;
+    for (const c of this.clients) c.output(d);
+  }
+
+  emitMeta() {
+    if (this.metaTimer) { clearTimeout(this.metaTimer); this.metaTimer = null; }
+    this.lastMeta = Date.now();
+    this.emit('meta');
+  }
+
+  // 초당 META_INTERVAL_MS 간격으로 제한하되, 마지막 변경은 trailing 으로 반드시 보낸다
+  emitMetaThrottled() {
+    const wait = this.lastMeta + META_INTERVAL_MS - Date.now();
+    if (wait <= 0) this.emitMeta();
+    else if (!this.metaTimer) this.metaTimer = setTimeout(() => { this.metaTimer = null; this.emitMeta(); }, wait);
+  }
+
+  get cols() { return this.term.cols; }
+  get rows() { return this.term.rows; }
+
+  info() {
+    return {
+      id: this.id, name: this.name, title: this.title || '', cwd: this.cwd, shell: this.shell,
+      createdAt: this.createdAt, lastActivity: this.lastActivity,
+      exited: this.exited, exitCode: this.exitCode, clients: this.clients.size,
+      cols: this.cols, rows: this.rows,
+    };
+  }
+
+  write(data) { if (!this.exited) this.pty.write(data); }
+
+  resize(cols, rows) {
+    cols = Math.max(2, Math.min(1000, cols | 0));
+    rows = Math.max(2, Math.min(500, rows | 0));
+    if (cols === this.cols && rows === this.rows) return;
+    this.term.resize(cols, rows);
+    if (!this.exited) this.pty.resize(cols, rows);
+  }
+
+  /**
+   * 마지막 `lines`줄의 스크롤백 + 현재 화면을 ANSI로 직렬화한다.
+   * 헤드리스 write 큐는 FIFO이므로 빈 write의 콜백 시점에 직렬화하면
+   * 그 이전 출력은 모두 포함되고, 이후 출력은 client가 따로 버퍼링한다.
+   */
+  snapshot(lines, cb) {
+    this.term.write('', () => {
+      const buf = this.term.buffer.normal;
+      const available = Math.max(0, buf.length - this.term.rows);
+      const n = Math.min(Math.max(0, lines | 0), available);
+      const data = this.serializer.serialize({ scrollback: n });
+      cb({ data, lines: n, total: available, hasMore: n < available, cols: this.cols, rows: this.rows });
+    });
+  }
+
+  kill() {
+    clearTimeout(this.flushTimer);
+    clearTimeout(this.metaTimer);
+    if (!this.exited) { try { this.pty.kill(); } catch {} }
+    this.term.dispose();
+  }
+}
+
+export class SessionManager extends EventEmitter {
+  constructor({ scrollback = 10000, maxSessions = 30 } = {}) {
+    super();
+    this.sessions = new Map();
+    this.counter = 0;
+    this.scrollback = scrollback;
+    this.maxSessions = maxSessions;
+    this.creating = 0; // cwd 확인을 기다리는 생성 요청(동시 요청이 상한을 넘지 않도록 자리 예약)
+  }
+
+  list() {
+    return [...this.sessions.values()].map((s) => s.info()).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  get(id) { return this.sessions.get(id); }
+
+  /** 세션을 만든다. 상한에 걸리면 null. */
+  async create(opts = {}) {
+    const max = Math.min(this.maxSessions, opts.limit ?? Infinity);
+    if (this.sessions.size + this.creating >= max) return null;
+    this.creating += 1;
+    let cwd;
+    try { cwd = await resolveCwd(opts.cwd); } finally { this.creating -= 1; }
+    this.counter += 1;
+    const s = new Session({ ...opts, cwd, scrollback: this.scrollback, name: opts.name?.trim() || `터미널 ${this.counter}` });
+    this.sessions.set(s.id, s);
+    // 활동(출력)마다 목록을 알리면 과하므로 meta 변경만 알린다
+    s.on('meta', () => this.emit('change', { type: 'update', session: s.info() }));
+    this.emit('change', { type: 'create', session: s.info() });
+    return s;
+  }
+
+  rename(id, name) {
+    const s = this.sessions.get(id);
+    if (!s) return null;
+    s.name = String(name).trim().slice(0, 80) || s.name;
+    this.emit('change', { type: 'update', session: s.info() });
+    return s;
+  }
+
+  remove(id) {
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    for (const c of s.clients) c.close();
+    s.kill();
+    this.sessions.delete(id);
+    this.emit('change', { type: 'remove', id });
+    return true;
+  }
+
+  dispose() { for (const id of [...this.sessions.keys()]) this.remove(id); }
+}

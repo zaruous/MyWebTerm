@@ -1,0 +1,361 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DockviewReact, DockviewDefaultTab, themeDark } from 'dockview-react';
+import TerminalView from './TerminalView.jsx';
+import { askConfirm, ConfirmHost } from './ConfirmDialog.jsx';
+import Sidebar from './Sidebar.jsx';
+import NewSessionDialog from './NewSessionDialog.jsx';
+import SettingsDialog from './SettingsDialog.jsx';
+import { loadSettings, getSettings, useSettings, bgActive, bgUrl, themeOf, withAlpha } from './settings.js';
+import { useKeybar, toggleKeybar } from './KeyBar.jsx';
+import { api, wsUrl, rememberCwd, checkAuth, logout } from './api.js';
+
+const LAYOUT_KEY = 'webxterm.layout.v1';
+const DRAG_MIME = 'application/x-webxterm-session';
+
+const dropDirection = { left: 'left', right: 'right', top: 'above', bottom: 'below', center: 'within' };
+
+function useSessions() {
+  const [sessions, setSessions] = useState(null); // null = 아직 모름
+  const [activity, setActivity] = useState({});
+  const [online, setOnline] = useState(false);
+  const [me, setMe] = useState(null);
+
+  useEffect(() => { checkAuth().then((d) => d && setMe(d)); loadSettings(); }, []);
+
+  useEffect(() => {
+    let ws, timer, closed = false, retry = 0;
+    const connect = () => {
+      ws = new WebSocket(wsUrl('ws/events'));
+      ws.onopen = () => { retry = 0; setOnline(true); };
+      ws.onmessage = (ev) => {
+        const m = JSON.parse(ev.data);
+        if (m.type === 'list') setSessions(m.sessions);
+        else if (m.type === 'create') setSessions((l) => [...(l || []).filter((s) => s.id !== m.session.id), m.session]);
+        else if (m.type === 'update') setSessions((l) => (l || []).map((s) => (s.id === m.session.id ? m.session : s)));
+        else if (m.type === 'remove') setSessions((l) => (l || []).filter((s) => s.id !== m.id));
+        else if (m.type === 'activity') setActivity((a) => ({ ...a, [m.id]: m.at }));
+      };
+      ws.onclose = () => {
+        setOnline(false);
+        if (!closed) checkAuth(); // 로그아웃/만료로 끊긴 경우 로그인 페이지로
+        if (!closed) timer = setTimeout(connect, Math.min(10000, 500 * 2 ** retry++));
+      };
+    };
+    connect();
+    return () => { closed = true; clearTimeout(timer); ws?.close(); };
+  }, []);
+
+  return { sessions, activity, online, me };
+}
+
+// dockview 패널 → 세션 정보는 context 대신 ref 로 전달(패널 params 는 직렬화되므로 id 만 둔다)
+const sessionsRef = { current: [] };
+const focusRef = { current: () => {} };
+const pickRef = { current: () => {} }; // 폴더 선택 대화상자 열기
+// 한 번에 새 터미널(사이드바 '새 터미널', 빈 화면 버튼): 설정의 기본 작업 폴더·열 위치를 따른다
+const quickNew = () => {
+  const st = getSettings();
+  return focusRef.current({ cwd: st.defaultCwd || undefined, direction: st.newTerminalWhere === 'split' ? 'right' : undefined });
+};
+
+function TerminalPanel({ params, api: panelApi }) {
+  const s = sessionsRef.current.find((x) => x.id === params.sessionId);
+  return <TerminalView sessionId={params.sessionId} exited={s?.exited} onFocus={() => panelApi.setActive()} />;
+}
+
+// 그룹에서 보이는 세션의 시작 폴더(새 탭/분할이 이어받는다)
+const groupCwd = (group) => sessionsRef.current.find((s) => s.id === group.activePanel?.id)?.cwd;
+
+function GroupActions({ group, containerApi }) {
+  const keys = useKeybar();
+  return (
+    <div className="group-actions">
+      <button title="새 탭" onClick={() => focusRef.current({ group, cwd: groupCwd(group) })}>+</button>
+      <button title="오른쪽으로 분할" onClick={() => focusRef.current({ group, direction: 'right', cwd: groupCwd(group) })}>
+        <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M8 2.5v11" /></svg>
+      </button>
+      <button title="아래로 분할" onClick={() => focusRef.current({ group, direction: 'below', cwd: groupCwd(group) })}>
+        <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M1.5 8h13" /></svg>
+      </button>
+      <button className={keys ? 'on' : ''} title={keys ? '화면 키 숨기기' : '화면 키 보이기 (Esc·Tab·Ctrl·방향키)'} onClick={toggleKeybar}>
+        <svg viewBox="0 0 16 16"><rect x="1.5" y="4" width="13" height="8.5" rx="1.5" /><path d="M4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 10h6" /></svg>
+      </button>
+      {containerApi.groups.length > 1 && (
+        <button title={group.api.location.type === 'floating' ? '도킹' : '띄우기'} onClick={() => {
+          if (group.api.location.type === 'floating') group.api.moveTo({ position: 'right' });
+          else containerApi.addFloatingGroup(group);
+        }}>
+          <svg viewBox="0 0 16 16"><rect x="4.5" y="1.5" width="10" height="8" rx="1.5" /><path d="M11.5 12.5v1a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h1" /></svg>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Watermark() {
+  return (
+    <div className="watermark">
+      <div className="wm-title">열린 터미널이 없습니다</div>
+      <div className="wm-sub">왼쪽 목록에서 세션을 클릭하거나 끌어다 놓으세요.</div>
+      <div className="wm-btns">
+        <button className="btn" onClick={quickNew}>새 터미널</button>
+        <button className="btn" onClick={() => pickRef.current({})}>폴더 선택…</button>
+      </div>
+    </div>
+  );
+}
+
+const components = { terminal: TerminalPanel };
+
+// 탭 더블클릭 → 그 자리에서 이름 변경 (Enter 저장, Esc 취소, 포커스 잃으면 저장)
+function TerminalTab(props) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const done = useRef(false);
+  const start = (e) => { e.stopPropagation(); done.current = false; setValue(props.api.title || ''); setEditing(true); };
+  const finish = (save) => {
+    if (done.current) return;
+    done.current = true;
+    setEditing(false);
+    const name = value.trim().slice(0, 80);
+    if (save && name && name !== props.api.title) {
+      props.api.setTitle(name); // 바로 보이게, 서버 반영 후 목록 이벤트로 확정
+      api.rename(props.params?.sessionId || props.api.id, name).catch(() => props.api.setTitle(sessionsRef.current.find((x) => x.id === props.api.id)?.name || name));
+    }
+  };
+  const askClose = async () => {
+    const name = props.api.title || '터미널';
+    const choice = await askConfirm({
+      title: `'${name}' 터미널을 닫으시겠습니까?`,
+      body: '탭만 닫으면 터미널은 계속 실행되고 왼쪽 목록에서 다시 열 수 있습니다. 터미널 종료는 실행 중인 작업까지 모두 끝냅니다.',
+      buttons: [
+        { key: 'cancel', label: '취소' },
+        { key: 'hide', label: '탭만 닫기' },
+        { key: 'kill', label: '터미널 종료', kind: 'danger' },
+      ],
+      defaultKey: 'hide',
+    });
+    if (choice === 'hide') props.api.close();
+    else if (choice === 'kill') api.remove(props.params?.sessionId || props.api.id).catch((e) => alert(`종료하지 못했습니다: ${e.message}`));
+  };
+  if (!editing) return <DockviewDefaultTab {...props} onDoubleClick={start} closeActionOverride={askClose} title="더블클릭: 이름 변경" />;
+  return (
+    <div className="dv-default-tab tab-rename" onMouseDown={(e) => e.stopPropagation()} onDragStart={(e) => e.preventDefault()}>
+      <input
+        autoFocus value={value} maxLength={80} draggable={false} spellCheck={false}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); }}
+        onBlur={() => finish(true)}
+      />
+    </div>
+  );
+}
+
+// 배경 이미지 레이어: 앱 전체(또는 도킹 영역)에 한 번만 그린다(탭마다 중복하지 않음).
+// 이미지(불투명도·흐림) 위에 테마 배경색 덮개를 얹어 글자 가독성을 맞춘다.
+const BG_SIZE = { cover: 'cover', contain: 'contain', tile: 'auto', center: 'auto' };
+function Backdrop({ s }) {
+  const t = themeOf(s);
+  const blur = s.bgBlur;
+  return (
+    <div className="bg-layer" aria-hidden="true" style={{ background: t.background }}>
+      <div
+        className="bg-img"
+        style={{
+          backgroundImage: `url("${bgUrl(s)}")`, backgroundSize: BG_SIZE[s.bgFit], backgroundRepeat: s.bgFit === 'tile' ? 'repeat' : 'no-repeat',
+          backgroundPosition: s.bgPosition, opacity: s.bgOpacity / 100,
+          // 흐림 가장자리가 비치지 않도록 조금 크게
+          ...(blur ? { filter: `blur(${blur}px)`, inset: `${-blur * 2}px` } : null),
+        }}
+      />
+      <div className="bg-dim" style={{ background: withAlpha(t.background, s.bgDim) }} />
+    </div>
+  );
+}
+
+// 목록이 닫혀 있을 때 각 그룹 탭 바 왼쪽에 '목록 열기' 버튼 (터미널 내용을 가리지 않도록)
+const sidebarStore = { open: true, set: () => {}, subs: new Set() };
+function SidebarToggleHeader() {
+  const [open, setOpen] = useState(sidebarStore.open);
+  useEffect(() => { sidebarStore.subs.add(setOpen); return () => sidebarStore.subs.delete(setOpen); }, []);
+  if (open) return null;
+  return (
+    <div className="group-actions prefix">
+      <button title="목록 열기" onClick={() => sidebarStore.set(true)}>
+        <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
+      </button>
+    </div>
+  );
+}
+
+export default function App() {
+  const { sessions, activity, online, me } = useSessions();
+  const [dock, setDock] = useState(null);
+  const [activeId, setActiveId] = useState(null);
+  const [openIds, setOpenIds] = useState([]);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 720);
+  const [picker, setPicker] = useState(null); // 새 터미널 대화상자: { where, cwd } | null
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const keys = useKeybar();
+  const st = useSettings();
+  const bgOn = bgActive(st);
+  const restored = useRef(false);
+  sidebarStore.set = setSidebarOpen;
+  useEffect(() => { sidebarStore.open = sidebarOpen; for (const f of sidebarStore.subs) f(sidebarOpen); }, [sidebarOpen]);
+  sessionsRef.current = sessions || [];
+
+  const syncOpen = useCallback((d) => {
+    setOpenIds(d.panels.map((p) => p.id));
+    setActiveId(d.activePanel?.id ?? null);
+  }, []);
+
+  const onReady = useCallback((e) => {
+    const d = e.api;
+    setDock(d);
+    d.onDidLayoutChange(() => {
+      if (restored.current) localStorage.setItem(LAYOUT_KEY, JSON.stringify(d.toJSON()));
+      syncOpen(d);
+    });
+    d.onDidActivePanelChange(() => syncOpen(d));
+    // 사이드바 항목을 도킹 영역에 끌어다 놓기
+    d.onUnhandledDragOver((ev) => {
+      if (ev.nativeEvent instanceof DragEvent && ev.nativeEvent.dataTransfer?.types.includes(DRAG_MIME)) ev.accept();
+    });
+  }, [syncOpen]);
+
+  const openSession = useCallback((id, where = {}) => {
+    if (!dock) return;
+    const s = sessionsRef.current.find((x) => x.id === id);
+    const existing = dock.getPanel(id);
+    if (existing && !where.direction && !where.group) { existing.api.setActive(); return; }
+    if (existing) existing.api.close();
+    let position;
+    if (where.group && where.direction) position = { referenceGroup: where.group, direction: where.direction };
+    else if (where.group) position = { referenceGroup: where.group, direction: 'within' };
+    else if (dock.activeGroup) position = { referenceGroup: dock.activeGroup, direction: where.direction || 'within' };
+    dock.addPanel({ id, component: 'terminal', title: s?.name || '터미널', params: { sessionId: id }, renderer: 'always', position });
+  }, [dock]);
+
+  const createSession = useCallback(async (where = {}) => {
+    let s;
+    try { s = await api.create({ cwd: where.cwd, name: where.name }); }
+    catch (e) { alert(`터미널을 만들지 못했습니다: ${e.message}`); return; }
+    // 이벤트 소켓보다 먼저 도착할 수 있으므로 직접 반영
+    sessionsRef.current = [...sessionsRef.current.filter((x) => x.id !== s.id), s];
+    openSession(s.id, where);
+  }, [openSession]);
+  focusRef.current = createSession;
+  pickRef.current = (where = {}) => setPicker({ where, cwd: where.group ? groupCwd(where.group) : undefined });
+
+  // 모바일: 화면 키보드가 올라오면 보이는 영역(visualViewport)에 맞춰 앱 높이를 줄인다 → 터미널 refit
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const apply = () => {
+      document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+      if (window.scrollY) window.scrollTo(0, 0);
+    };
+    apply();
+    vv.addEventListener('resize', apply);
+    return () => vv.removeEventListener('resize', apply);
+  }, []);
+
+  // 저장된 레이아웃 복원: 세션 목록을 받은 뒤 1회
+  useEffect(() => {
+    if (!dock || !sessions || restored.current) return;
+    const ids = new Set(sessions.map((s) => s.id));
+    try {
+      const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null');
+      if (saved) {
+        dock.fromJSON(saved);
+        for (const p of [...dock.panels]) if (!ids.has(p.id)) p.api.close();
+      }
+    } catch { dock.clear(); }
+    restored.current = true;
+    syncOpen(dock);
+  }, [dock, sessions, syncOpen]);
+
+  // 이름 변경 반영 / 사라진 세션 패널 닫기
+  useEffect(() => {
+    if (!dock || !sessions || !restored.current) return;
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    for (const p of [...dock.panels]) {
+      const s = byId.get(p.id);
+      if (!s) p.api.close();
+      else if (p.title !== s.name) p.api.setTitle(s.name);
+    }
+  }, [dock, sessions]);
+
+  const onDidDrop = useCallback((e) => {
+    const id = e.nativeEvent instanceof DragEvent ? e.nativeEvent.dataTransfer?.getData(DRAG_MIME) : null;
+    if (!id) return;
+    openSession(id, { group: e.group, direction: e.group ? dropDirection[e.position] : undefined });
+  }, [openSession]);
+
+  return (
+    <div className={`app ${sidebarOpen ? '' : 'sidebar-closed'} ${keys ? 'keys-on' : ''} ${bgOn ? `bg-on bg-${st.bgScope}` : ''}`}>
+      {bgOn && st.bgScope === 'app' && <Backdrop s={st} />}
+      <Sidebar
+        sessions={sessions}
+        activity={activity}
+        online={online}
+        user={me?.authEnabled ? me.user : null}
+        onLogout={logout}
+        activeId={activeId}
+        openIds={openIds}
+        dragMime={DRAG_MIME}
+        onOpen={(id) => { openSession(id); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+        onCreate={() => { quickNew(); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+        onSettings={() => setSettingsOpen(true)}
+        onCreateAt={() => setPicker({ where: {} })}
+        onRename={(id, name) => api.rename(id, name)}
+        onKill={async (id) => {
+          const name = sessionsRef.current.find((x) => x.id === id)?.name || '터미널';
+          const ok = await askConfirm({
+            title: `'${name}' 터미널을 정말 종료하시겠습니까?`,
+            body: '실행 중인 작업이 모두 끝나고 되돌릴 수 없습니다.',
+            buttons: [{ key: 'cancel', label: '취소' }, { key: 'kill', label: '종료', kind: 'danger' }],
+            defaultKey: 'cancel',
+          });
+          if (ok === 'kill') api.remove(id).catch((e) => alert(`종료하지 못했습니다: ${e.message}`));
+        }}
+        onClose={() => setSidebarOpen(false)}
+      />
+      {sidebarOpen && <div className="sb-backdrop" onClick={() => setSidebarOpen(false)} />}
+      <main className="main">
+        {bgOn && st.bgScope === 'terminal' && <Backdrop s={st} />}
+        {!sidebarOpen && openIds.length === 0 && (
+          <button className="sidebar-toggle" title="목록 열기" onClick={() => setSidebarOpen(true)}>
+            <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
+          </button>
+        )}
+        <DockviewReact
+          defaultTabComponent={TerminalTab}
+          className="dock"
+          theme={themeDark}
+          components={components}
+          rightHeaderActionsComponent={GroupActions}
+          prefixHeaderActionsComponent={SidebarToggleHeader}
+          watermarkComponent={Watermark}
+          onReady={onReady}
+          onDidDrop={onDidDrop}
+        />
+      </main>
+      {settingsOpen && <SettingsDialog me={me} onClose={() => setSettingsOpen(false)} onLogout={logout} />}
+      {picker && (
+        <NewSessionDialog
+          initialCwd={picker.cwd}
+          onCancel={() => setPicker(null)}
+          onCreate={async ({ cwd, name }) => {
+            rememberCwd(cwd);
+            setPicker(null);
+            if (window.innerWidth <= 720) setSidebarOpen(false);
+            await createSession({ ...picker.where, cwd, name });
+          }}
+        />
+      )}
+      <ConfirmHost />
+    </div>
+  );
+}

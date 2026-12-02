@@ -1,0 +1,33 @@
+{
+  "name": "webxterm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:server": "node --watch server/index.js --local",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "start:local": "node server/index.js --local",
+    "check": "node --check server/index.js && node --check server/auth.js && node --check server/oauth.js && node --check server/sessions.js && node --check server/dirs.js && node --check server/settings.js && node --check server/setup-error.js"
+  },
+  "dependencies": {
+    "@xterm/addon-serialize": "^0.14.0",
+    "@xterm/headless": "^6.0.0",
+    "node-pty": "^1.1.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-webgl": "^0.19.0",
+    "@xterm/xterm": "^6.0.0",
+    "dockview-react": "^8.11.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

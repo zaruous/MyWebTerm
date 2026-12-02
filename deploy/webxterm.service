@@ -1,0 +1,44 @@
+# webxterm systemd 사용자 서비스 (systemctl --user)
+# install.sh 가 @NODE@ 를 서버의 node 절대 경로로 바꿔 ~/.config/systemd/user/webxterm.service 로 설치한다.
+# 재부팅/로그아웃 후에도 돌게 하려면: loginctl enable-linger $USER (관리자 권한 필요할 수 있음)
+[Unit]
+Description=webxterm (웹 터미널)
+After=network-online.target
+Wants=network-online.target
+# 설정 오류로 바로 죽는 경우 무한 재시작하지 않도록
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/webxterm/current
+EnvironmentFile=%h/.config/webxterm/server.env
+ExecStart=@NODE@ %h/.local/share/webxterm/current/server/index.js
+Restart=on-failure
+RestartSec=3
+
+# 정지/재시작 시 터미널 셸과 그 자식까지 정리한다.
+# - control-group: 이 서비스 cgroup 의 모든 프로세스에 SIGTERM (node 는 각 PTY 에 SIGHUP 을 보내고 종료)
+# - SendSIGHUP: 남은 셸 계열 프로세스에 SIGHUP 도 보낸다 (대화형 bash 는 SIGTERM 을 무시하므로)
+# - TimeoutStopSec 뒤에도 남은 프로세스(nohup, tmux 서버 등)는 SIGKILL
+KillMode=control-group
+KillSignal=SIGTERM
+SendSIGHUP=yes
+TimeoutStopSec=15
+# 자원 상한: 출력 폭주·포크 폭탄이 호스트 전체를 잡아먹지 않도록(셸 사용에는 영향 없음, 서버 메모리에 맞게 조정)
+# 크기 근거(기본값 WEBXTERM_MAX_SESSIONS=30, WEBXTERM_SCROLLBACK=10000 기준):
+#   node 서버 ≈ 80MB + 스크롤백이 꽉 찬 세션당 ≈ 35MB(160칸, 200칸이면 ≈ 40MB) × 30 ≈ 1.1~1.3GB,
+#   느린 클라이언트 송신 버퍼는 연결당 8MB 에서 끊기고, pty 흐름 제어로 세션당 미처리 출력은 약 2MB 이하.
+#   이 cgroup 에는 터미널에서 띄운 셸·빌드 등 사용자 프로세스도 포함되므로 2G 는 "서버 최악 + 여유" 수준이다.
+#   스크롤백·세션 수를 늘리거나 터미널에서 큰 작업을 돌린다면 함께 올린다.
+MemoryHigh=1536M
+MemoryMax=2G
+TasksMax=1024
+# 코어 덤프에는 비밀값·세션 ID가 담기므로 끈다
+LimitCORE=0
+
+# 터미널이 곧 셸 전체 권한이므로 ProtectHome / NoNewPrivileges 같은 샌드박스 옵션은 넣지 않는다
+# (sudo, 홈 폴더 쓰기 등이 막힘). 권한을 줄이려면 전용 계정으로 실행한다(README 참고).
+
+[Install]
+WantedBy=default.target
