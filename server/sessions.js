@@ -95,6 +95,7 @@ class Session extends EventEmitter {
     this.exited = false;
     this.exitCode = null;
     this.clients = new Set();
+    this.sizeOwner = null; // 터미널 크기를 정하는 화면(마지막으로 조작한 쪽)
 
     this.term = new Terminal({ cols, rows, scrollback, allowProposedApi: true });
     this.serializer = new SerializeAddon();
@@ -185,6 +186,39 @@ class Session extends EventEmitter {
     if (cols === this.cols && rows === this.rows) return;
     this.term.resize(cols, rows);
     if (!this.exited) this.pty.resize(cols, rows);
+    this.announceSize();
+  }
+
+  // 터미널 크기는 하나뿐이라, 여러 화면이 붙어 있으면 '마지막으로 조작한 화면(sizeOwner)'의 크기를 쓴다.
+  // 다른 화면은 이 크기를 그대로 따라 그린다(남으면 비고, 모자라면 잘림) — 출력이 깨지지 않게.
+  announceSize() {
+    for (const c of this.clients) c.size?.(this.cols, this.rows, c === this.sizeOwner);
+  }
+
+  // 화면이 원하는 크기(자기 영역에 맞는 칸 수)를 알린다. 주인이 없으면 주인이 된다.
+  setWant(client, cols, rows) {
+    client.want = { cols, rows };
+    if (!this.clients.has(this.sizeOwner)) { this.sizeOwner = client; this.announceSize(); }
+    if (this.sizeOwner === client) this.resize(cols, rows);
+  }
+
+  // 사용자가 이 화면을 조작했다 → 크기 주인으로
+  claimSize(client) {
+    if (this.sizeOwner === client || !this.clients.has(client)) return;
+    this.sizeOwner = client;
+    this.announceSize();
+    if (client.want) this.resize(client.want.cols, client.want.rows);
+  }
+
+  // 화면이 떨어졌다. 주인이었으면 남은 화면 중 마지막으로 조작한 쪽에 넘긴다.
+  removeClient(client) {
+    this.clients.delete(client);
+    if (this.sizeOwner !== client) return;
+    let next = null;
+    for (const c of this.clients) if (c.want && (!next || (c.active || 0) > (next.active || 0))) next = c;
+    this.sizeOwner = next;
+    this.announceSize();
+    if (next) this.resize(next.want.cols, next.want.rows);
   }
 
   /**

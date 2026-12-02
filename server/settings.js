@@ -47,7 +47,8 @@ export const SCHEMA = {
   bgEnabled: bool(false),
   bgVersion: int(0, Number.MAX_SAFE_INTEGER, 0),
   bgOpacity: int(0, 100, 35), // 이미지 불투명도 %
-  bgFit: oneOf(['cover', 'contain', 'tile', 'center'], 'cover'),
+  bgFit: oneOf(['cover', 'contain', 'width', 'tile', 'center'], 'cover'),
+  bgFitMobile: oneOf(['cover', 'contain', 'width', 'tile', 'center'], 'width'), // 화면 너비 720px 이하
   bgPosition: oneOf(['center', 'top', 'bottom', 'left', 'right'], 'center'),
   bgBlur: int(0, 20, 0), // px
   bgDim: int(0, 80, 30), // 이미지 위 덮개(테마 배경색) %

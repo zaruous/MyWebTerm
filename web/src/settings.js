@@ -24,6 +24,7 @@ export const DEFAULTS = {
   bgVersion: 0, // 서버가 업로드/제거 때 바꾼다. 0 = 이미지 없음
   bgOpacity: 35,
   bgFit: 'cover',
+  bgFitMobile: 'width', // 화면 너비 720px 이하에서 쓰는 맞춤
   bgPosition: 'center',
   bgBlur: 0,
   bgDim: 30,

@@ -88,6 +88,9 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     let prevScrollback = 0;
     let hasMore = false;
     let serverTotal = 0; // 서버가 보관 중인 스크롤백 줄 수(snap 응답의 total)
+    // 터미널 크기는 서버에 하나뿐이다. 이 화면이 원하는 크기(want)를 알리고, 실제로는 서버 크기(srv)대로 그린다.
+    // 여러 화면이 붙어 있으면 마지막으로 조작한 화면의 크기를 쓰므로, 조작할 때 claim 을 보낸다.
+    let want = null, srv = null, mine = false;
 
     const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
     sendRef.current = send;
@@ -100,7 +103,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       pendingKind = kind;
       prevScrollback = scrollbackLen();
       if (kind === 'history') setLoading(true);
-      send({ t: 'snap', seq: pendingSeq, lines, cols: term.cols, rows: term.rows });
+      send({ t: 'snap', seq: pendingSeq, lines, ...(want || { cols: term.cols, rows: term.rows }) });
     };
 
     const loadMore = () => {
@@ -111,9 +114,15 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       requestSnapshot(serverTotal ? Math.min(serverTotal, want) : want, 'history');
     };
 
+    const applySize = (cols, rows) => {
+      if (!cols || !rows) return;
+      srv = { cols, rows };
+      if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
+    };
     const onMessage = (ev) => {
       const m = JSON.parse(ev.data);
       if (m.t === 'out') term.write(m.d);
+      else if (m.t === 'size') { mine = m.mine; applySize(m.cols, m.rows); }
       else if (m.t === 'snap') {
         // seq 0 = 서버가 먼저 보낸 재동기화(출력이 밀렸다가 따라잡은 경우). 내 요청이 대기 중이면 그 응답이 따로 온다.
         if (m.seq !== pendingSeq && m.seq !== 0) return;
@@ -125,6 +134,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
         if (kind === 'history') hostRef.current?.classList.add('reloading');
         term.reset();
         term.options.scrollback = m.lines + LIVE_MARGIN;
+        applySize(m.cols, m.rows); // 직렬화된 크기 그대로 다시 그린다
         term.write(m.data, () => {
           if (kind === 'history') {
             // 이전에 보던 위치(새로 붙은 줄 바로 아래)를 유지
@@ -150,6 +160,8 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       ws = new WebSocket(wsUrl(`ws/term?id=${encodeURIComponent(sessionId)}`));
       ws.onopen = () => {
         retry = 0;
+        mine = false;
+        lastSize = '';
         setStatus('open');
         safeFit();
         pendingSeq = 0;
@@ -167,15 +179,22 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       ws.onerror = () => {};
     };
 
-    // 크기 조정: 보이지 않는(크기 0) 상태에서는 건너뛴다
+    // 크기 조정: 이 화면에 맞는 칸 수를 서버에 알린다(실제 크기는 서버가 정해 돌려준다).
+    // 보이지 않는(크기 0) 상태에서는 건너뛴다
     let lastSize = '';
     const safeFit = () => {
       const el = hostRef.current;
       if (!el || el.clientWidth < 20 || el.clientHeight < 20) return;
-      try { fit.fit(); } catch { return; }
-      const size = `${term.cols}x${term.rows}`;
-      if (size !== lastSize) { lastSize = size; send({ t: 'resize', cols: term.cols, rows: term.rows }); }
+      let d;
+      try { d = fit.proposeDimensions(); } catch { return; }
+      if (!d || !d.cols || !d.rows || !isFinite(d.cols) || !isFinite(d.rows)) return;
+      want = { cols: d.cols, rows: d.rows };
+      if (!srv) applySize(want.cols, want.rows); // 서버 크기를 받기 전엔 우선 내 크기로
+      const size = `${want.cols}x${want.rows}`;
+      if (size !== lastSize) { lastSize = size; send({ t: 'resize', ...want }); }
     };
+    // 사용자가 이 화면을 조작하면(누르기·키 입력) 크기 주인이 된다. 자동 응답(onData)으로는 가져가지 않는다.
+    const claim = () => { if (!mine && ws?.readyState === 1) { mine = true; send({ t: 'claim' }); } };
     fitRef.current = safeFit;
     let fitTimer = null;
     const ro = new ResizeObserver(() => { clearTimeout(fitTimer); fitTimer = setTimeout(safeFit, 30); });
@@ -195,6 +214,68 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       if (e.deltaY < 0 && term.buffer.active.viewportY === 0) loadMore();
     };
     hostRef.current.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    // 터치 스크롤: xterm 은 손가락 끌기를 스크롤로 바꿔 주지 않으므로 줄 단위 휠 이벤트로 바꿔 넘긴다.
+    // (휠 경로를 그대로 타므로 이전 내용 불러오기·전체 화면 앱·마우스 모드도 같게 동작). 손을 떼면 관성으로 조금 더 간다.
+    const touch = { id: null, y: 0, acc: 0, moving: false, v: 0, t: 0, target: null, raf: 0 };
+    const cellH = () => {
+      const s = term.element?.querySelector('.xterm-screen');
+      return (s && term.rows && s.clientHeight / term.rows) || 16;
+    };
+    const wheelBy = (px) => {
+      touch.acc += px;
+      const lines = Math.trunc(touch.acc / cellH());
+      if (!lines) return;
+      touch.acc -= lines * cellH();
+      if (pendingKind === 'history') return; // 불러오는 동안은 멈춘다(휠과 같게)
+      // 일반 스크롤백: xterm 이 합성 휠로는 스크롤하지 않으므로 직접 움직인다
+      if (term.buffer.active.type === 'normal' && term.modes.mouseTrackingMode === 'none') {
+        if (lines > 0 && term.buffer.active.viewportY === 0) loadMore();
+        else term.scrollLines(-lines);
+        return;
+      }
+      // 전체 화면 앱(alternate 버퍼)·마우스 모드: xterm 의 휠 처리(화살표 키·마우스 보고)에 맡긴다
+      const target = touch.target?.isConnected ? touch.target : term.element?.querySelector('.xterm-screen');
+      // 손가락을 아래로 끌면(+) 위쪽 내용을 본다(deltaY 음수)
+      target?.dispatchEvent(new WheelEvent('wheel', { deltaY: -lines, deltaMode: 1, bubbles: true, cancelable: true }));
+    };
+    const stopFling = () => { cancelAnimationFrame(touch.raf); touch.raf = 0; };
+    const onTouchStart = (e) => {
+      stopFling();
+      if (e.touches.length !== 1) { touch.id = null; return; }
+      const p = e.touches[0];
+      Object.assign(touch, { id: p.identifier, y: p.clientY, acc: 0, moving: false, v: 0, t: e.timeStamp, target: e.target });
+    };
+    const onTouchMove = (e) => {
+      const p = [...e.changedTouches].find((x) => x.identifier === touch.id);
+      if (!p || e.touches.length !== 1) return;
+      const dy = p.clientY - touch.y;
+      if (!touch.moving && Math.abs(dy) < 8) return; // 탭(키보드 열기)과 구분
+      touch.moving = true;
+      e.preventDefault();
+      e.stopPropagation();
+      const dt = Math.max(1, e.timeStamp - touch.t);
+      touch.v = 0.8 * (dy / dt) + 0.2 * touch.v;
+      touch.y = p.clientY; touch.t = e.timeStamp;
+      wheelBy(dy);
+    };
+    const onTouchEnd = (e) => {
+      if (![...e.changedTouches].some((x) => x.identifier === touch.id)) return;
+      const wasMoving = touch.moving;
+      touch.id = null; touch.moving = false;
+      if (!wasMoving || Math.abs(touch.v) < 0.3 || e.timeStamp - touch.t > 100) return;
+      let v = touch.v, last = performance.now();
+      const step = (now) => {
+        const dt = now - last; last = now;
+        wheelBy(v * dt);
+        v *= Math.pow(0.995, dt);
+        touch.raf = Math.abs(v) > 0.05 ? requestAnimationFrame(step) : 0;
+      };
+      touch.raf = requestAnimationFrame(step);
+    };
+    hostRef.current.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+    hostRef.current.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+    hostRef.current.addEventListener('touchend', onTouchEnd, { capture: true });
+    hostRef.current.addEventListener('touchcancel', onTouchEnd, { capture: true });
     // 여러 줄 붙여넣기 확인: xterm 의 paste 처리보다 먼저(캡처 단계) 가로챈다
     const onPaste = (e) => {
       if (!getSettings().pasteConfirm) return;
@@ -205,6 +286,9 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       setPaste(text);
     };
     hostRef.current.addEventListener('paste', onPaste, { capture: true });
+    const wrapEl = hostRef.current.parentElement;
+    wrapEl.addEventListener('pointerdown', claim, { capture: true });
+    wrapEl.addEventListener('keydown', claim, { capture: true });
     const focusSub = term.textarea && (() => {
       const h = () => onFocusRef.current?.();
       term.textarea.addEventListener('focus', h);
@@ -220,7 +304,14 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       clearTimeout(fitTimer);
       ro.disconnect();
       el?.removeEventListener('wheel', onWheel, { capture: true });
+      stopFling();
+      el?.removeEventListener('touchstart', onTouchStart, { capture: true });
+      el?.removeEventListener('touchmove', onTouchMove, { capture: true });
+      el?.removeEventListener('touchend', onTouchEnd, { capture: true });
+      el?.removeEventListener('touchcancel', onTouchEnd, { capture: true });
       el?.removeEventListener('paste', onPaste, { capture: true });
+      wrapEl.removeEventListener('pointerdown', claim, { capture: true });
+      wrapEl.removeEventListener('keydown', claim, { capture: true });
       fitRef.current = null;
       focusSub?.();
       dataSub.dispose(); binSub.dispose(); scrollSub.dispose();

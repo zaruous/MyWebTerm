@@ -154,16 +154,29 @@ function TerminalTab(props) {
 
 // 배경 이미지 레이어: 앱 전체(또는 도킹 영역)에 한 번만 그린다(탭마다 중복하지 않음).
 // 이미지(불투명도·흐림) 위에 테마 배경색 덮개를 얹어 글자 가독성을 맞춘다.
-const BG_SIZE = { cover: 'cover', contain: 'contain', tile: 'auto', center: 'auto' };
+const BG_SIZE = { cover: 'cover', contain: 'contain', width: '100% auto', tile: 'auto', center: 'auto' };
+const MOBILE_MQ = '(max-width: 720px)';
+function useMobile() {
+  const [m, setM] = useState(() => window.matchMedia?.(MOBILE_MQ).matches ?? false);
+  useEffect(() => {
+    const mq = window.matchMedia?.(MOBILE_MQ);
+    if (!mq) return undefined;
+    const on = () => setM(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return m;
+}
 function Backdrop({ s }) {
   const t = themeOf(s);
   const blur = s.bgBlur;
+  const fit = useMobile() ? s.bgFitMobile : s.bgFit;
   return (
     <div className="bg-layer" aria-hidden="true" style={{ background: t.background }}>
       <div
         className="bg-img"
         style={{
-          backgroundImage: `url("${bgUrl(s)}")`, backgroundSize: BG_SIZE[s.bgFit], backgroundRepeat: s.bgFit === 'tile' ? 'repeat' : 'no-repeat',
+          backgroundImage: `url("${bgUrl(s)}")`, backgroundSize: BG_SIZE[fit] ?? 'cover', backgroundRepeat: fit === 'tile' ? 'repeat' : 'no-repeat',
           backgroundPosition: s.bgPosition, opacity: s.bgOpacity / 100,
           // 흐림 가장자리가 비치지 않도록 조금 크게
           ...(blur ? { filter: `blur(${blur}px)`, inset: `${-blur * 2}px` } : null),

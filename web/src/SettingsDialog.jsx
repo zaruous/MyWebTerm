@@ -71,6 +71,7 @@ const MAX_BG = 8 * 1024 * 1024;
 const BG_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
 // 배경 이미지: 올리기(파일 선택·끌어다 놓기)/바꾸기/제거 + 표시 방법
+const BG_FITS = [['cover', '채우기'], ['contain', '맞추기'], ['width', '너비'], ['tile', '바둑판'], ['center', '가운데']];
 function BackgroundSection({ s, set }) {
   const fileRef = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -125,7 +126,10 @@ function BackgroundSection({ s, set }) {
       <Slider label="흐림" value={s.bgBlur} min={0} max={20} unit="px" onChange={(v) => set({ bgBlur: v })} disabled={off} />
       <Slider label="터미널 배경 불투명도" hint="낮을수록 이미지가 잘 보입니다" value={s.termOpacity} min={0} max={100} unit="%" onChange={(v) => set({ termOpacity: v })} disabled={off} />
       <Row label="맞춤" disabled={off}>
-        <Seg value={s.bgFit} onChange={(v) => set({ bgFit: v })} options={[['cover', '채우기'], ['contain', '맞추기'], ['tile', '바둑판'], ['center', '가운데']]} />
+        <Seg value={s.bgFit} onChange={(v) => set({ bgFit: v })} options={BG_FITS} />
+      </Row>
+      <Row label="모바일 맞춤" hint="폭 720px 이하" disabled={off}>
+        <Seg value={s.bgFitMobile} onChange={(v) => set({ bgFitMobile: v })} options={BG_FITS} />
       </Row>
       <Row label="위치" disabled={off}>
         <select className="dlg-input" value={s.bgPosition} onChange={(e) => set({ bgPosition: e.target.value })} aria-label="배경 위치">

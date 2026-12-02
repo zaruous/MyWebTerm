@@ -253,6 +253,7 @@ function attachTerminal(ws, session) {
       sendTerm(ws, { t: 'out', d });
     },
     exit(code) { sendTerm(ws, { t: 'exit', code }); },
+    size(cols, rows, mine) { sendTerm(ws, { t: 'size', cols, rows, mine }); },
     close() { ws.close(4000, 'session removed'); },
   };
   session.clients.add(client);
@@ -266,11 +267,12 @@ function attachTerminal(ws, session) {
   });
   function handleTermMessage(m) {
     if (m.t === 'in' && typeof m.d === 'string') session.write(m.d);
-    else if (m.t === 'resize') session.resize(m.cols, m.rows);
+    else if (m.t === 'resize') session.setWant(client, m.cols, m.rows);
+    else if (m.t === 'claim') { client.active = Date.now(); session.claimSize(client); }
     else if (m.t === 'snap') {
       const lines = Math.min(MAX_SNAPSHOT_LINES, Math.max(0, m.lines | 0));
       lastLines = lines;
-      if (m.cols && m.rows) session.resize(m.cols, m.rows);
+      if (m.cols && m.rows) session.setWant(client, m.cols, m.rows);
       // 세션이 모아 둔(아직 안 보낸) 출력은 pending 을 켜기 전에 먼저 내보낸다.
       // 이 출력은 이미 헤드리스에 들어가 snapshot 에도 포함되므로, snapshot 앞에 가면 클라이언트의 reset 으로 지워질 뿐 중복/누락이 없다.
       session.flushOutput();
@@ -283,7 +285,7 @@ function attachTerminal(ws, session) {
   }
   ws.on('close', () => {
     clearInterval(lagTimer);
-    session.clients.delete(client);
+    session.removeClient(client);
     if (manager.get(session.id)) manager.notify('update', session);
   });
 }
