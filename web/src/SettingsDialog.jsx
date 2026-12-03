@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   useSettings, useSaveStatus, updateSettings, resetSettings, FONT_PRESETS, THEMES,
-  bgUrl, uploadBackground, removeBackground, BG_READABLE,
+  bgUrl, uploadBackground, removeBackground, BG_READABLE, isTouch, fontSizeMobileOf, fontMobileRange,
 } from './settings.js';
 import { clearKeybarOverride, keybarOverridden, useKeybar } from './KeyBar.jsx';
 
@@ -178,9 +178,21 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
         <div className="set-body">
           <section>
             <h3>터미널</h3>
-            <Row label="글꼴 크기">
+            <Row label={isTouch ? '글꼴 크기 (PC)' : '글꼴 크기'}>
               <input type="range" min={10} max={24} step={1} value={s.fontSize} onChange={(e) => set({ fontSize: Number(e.target.value) })} aria-label="글꼴 크기" />
               <span className="set-val">{s.fontSize}px</span>
+            </Row>
+            <Row label="글꼴 크기 (휴대폰·태블릿)">
+              <input type="range" min={fontMobileRange(s)[0]} max={fontMobileRange(s)[1]} step={1} value={fontSizeMobileOf(s)} onChange={(e) => set({ fontSizeMobile: Number(e.target.value) })} aria-label="글꼴 크기 (휴대폰·태블릿)" />
+              <span className="set-val">{fontSizeMobileOf(s)}px{s.fontSizeMobile ? '' : ' (PC와 같음)'}</span>
+            </Row>
+            <Row label="휴대폰 글꼴 최소 (핀치)">
+              <input type="range" min={6} max={20} step={1} value={s.fontMobileMin} onChange={(e) => set({ fontMobileMin: Number(e.target.value) })} aria-label="휴대폰 글꼴 최소" />
+              <span className="set-val">{s.fontMobileMin}px</span>
+            </Row>
+            <Row label="휴대폰 글꼴 최대 (핀치)">
+              <input type="range" min={12} max={40} step={1} value={s.fontMobileMax} onChange={(e) => set({ fontMobileMax: Number(e.target.value) })} aria-label="휴대폰 글꼴 최대" />
+              <span className="set-val">{s.fontMobileMax}px</span>
             </Row>
             <Row label="글꼴" wide>
               <select className="dlg-input" value={s.font} onChange={(e) => set({ font: e.target.value })} aria-label="글꼴">

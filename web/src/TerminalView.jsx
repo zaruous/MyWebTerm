@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { wsUrl } from './api.js';
 import KeyBar, { useKeybar, ctrlChar } from './KeyBar.jsx';
-import { getSettings, useSettings, settingsReady, fontFamilyOf, themeOf, bgActive, withAlpha } from './settings.js';
+import { getSettings, useSettings, settingsReady, updateSettings, fontFamilyOf, fontSizeOf, themeOf, bgActive, withAlpha, fontMobileRange } from './settings.js';
 
 // 처음 붙을 때 가져오는 스크롤백 줄 수(initialLines), 위로 스크롤 시 추가로 가져오는 줄 수(pageLines)는 설정값을 쓴다.
 const initialLines = () => getSettings().initialLines;
@@ -18,7 +18,7 @@ const termTheme = (st) => {
   return bgActive(st) ? { ...t, background: withAlpha(t.background, st.termOpacity) } : t;
 };
 const termOptions = (st) => ({
-  fontFamily: fontFamilyOf(st), fontSize: st.fontSize, lineHeight: st.lineHeight,
+  fontFamily: fontFamilyOf(st), fontSize: fontSizeOf(st), lineHeight: st.lineHeight,
   cursorStyle: st.cursorStyle, cursorBlink: st.cursorBlink, theme: termTheme(st),
 });
 
@@ -265,13 +265,25 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       target?.dispatchEvent(new WheelEvent('wheel', { deltaY: -lines, deltaMode: 1, bubbles: true, cancelable: true }));
     };
     const stopFling = () => { cancelAnimationFrame(touch.raf); touch.raf = 0; };
+    // 두 손가락 핀치: 터치 기기 글꼴 크기(fontSizeMobile)를 바꾼다 → 칸 수가 다시 맞춰진다. 브라우저 확대 대신.
+    const pinch = { d0: 0, size0: 0 };
+    const pinchDist = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
     const onTouchStart = (e) => {
       stopFling();
+      if (e.touches.length === 2) { pinch.d0 = pinchDist(e); pinch.size0 = fontSizeOf(getSettings()); }
       if (e.touches.length !== 1) { touch.id = null; return; }
       const p = e.touches[0];
       Object.assign(touch, { id: p.identifier, y: p.clientY, acc: 0, moving: false, v: 0, t: e.timeStamp, target: e.target });
     };
     const onTouchMove = (e) => {
+      if (e.touches.length === 2 && pinch.d0 > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        const [lo, hi] = fontMobileRange(getSettings());
+        const size = Math.round(Math.min(hi, Math.max(lo, pinch.size0 * pinchDist(e) / pinch.d0)));
+        if (size !== fontSizeOf(getSettings())) { updateSettings({ fontSizeMobile: size }); showToast(`글꼴 ${size}px`); }
+        return;
+      }
       const p = [...e.changedTouches].find((x) => x.identifier === touch.id);
       if (!p || e.touches.length !== 1) return;
       const dy = p.clientY - touch.y;
@@ -316,6 +328,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       send({ t: 'in', d: key.repeat(n) });
     };
     const onTouchEnd = (e) => {
+      if (e.touches.length < 2) pinch.d0 = 0;
       if (![...e.changedTouches].some((x) => x.identifier === touch.id)) return;
       const wasMoving = touch.moving;
       touch.id = null; touch.moving = false;

@@ -6,6 +6,9 @@ import { api } from './api.js';
 // 서버 server/settings.js 의 SCHEMA 기본값과 같게 유지한다
 export const DEFAULTS = {
   fontSize: 13,
+  fontSizeMobile: 0, // 터치 기기에서 쓰는 글꼴 크기(PC 와 따로). 0 = PC 값을 따름
+  fontMobileMin: 8, // 터치 기기 글꼴 크기 범위(핀치·슬라이더)
+  fontMobileMax: 24,
   font: 'jetbrains',
   fontCustom: '',
   lineHeight: 1.15,
@@ -31,6 +34,13 @@ export const DEFAULTS = {
   termOpacity: 100,
   bgScope: 'terminal',
 };
+
+// 터치 기기(휴대폰·태블릿)는 PC 와 다른 글꼴 크기를 쓴다(좁은 화면에서 칸 수 확보)
+export const isTouch = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+// 터치 기기 글꼴 크기 범위 [최소, 최대] (설정값, 거꾸로 넣어도 작은 쪽이 최소)
+export const fontMobileRange = (s) => [Math.min(s.fontMobileMin, s.fontMobileMax), Math.max(s.fontMobileMin, s.fontMobileMax)];
+export const fontSizeMobileOf = (s) => { const [lo, hi] = fontMobileRange(s); return Math.min(hi, Math.max(lo, s.fontSizeMobile || s.fontSize)); };
+export const fontSizeOf = (s) => (isTouch ? fontSizeMobileOf(s) : s.fontSize);
 
 // 배경을 실제로 그릴지 / 이미지 주소(bgVersion 으로 캐시 무효화)
 export const bgActive = (s) => s.bgEnabled && s.bgVersion > 0;

@@ -29,6 +29,10 @@ const str = (max, d, re) => (v) => {
 // 키: [정규화 함수(기본값 포함)]
 export const SCHEMA = {
   fontSize: int(10, 24, 13),
+  // 터치 기기(휴대폰·태블릿) 글꼴 크기. 0 = PC 값(fontSize)을 따름. 터미널 위 두 손가락 핀치로도 바꾼다
+  fontSizeMobile: (v) => (v === 0 ? 0 : int(6, 40, 0)(v)),
+  fontMobileMin: int(6, 20, 8), // 터치 기기 글꼴 크기 범위(핀치·슬라이더)
+  fontMobileMax: int(12, 40, 24),
   font: oneOf(['jetbrains', 'd2coding', 'cascadia', 'consolas', 'system', 'custom'], 'jetbrains'),
   fontCustom: str(100, '', /[^\p{L}\p{N} _.,'"-]/gu), // 글꼴 이름만(따옴표·쉼표·공백 등)
   lineHeight: (v) => Number(num(1, 1.6, 0.05, 1.15)(v).toFixed(2)),

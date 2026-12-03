@@ -162,7 +162,7 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 
 /* ---------- Terminal ---------- */
 .term-wrap { position: relative; height: 100%; width: 100%; background: #0e0e10; }
-.term-host { position: absolute; inset: 6px 4px 4px 10px; overflow: hidden; } /* 다른 화면 크기를 따를 때 넘치는 부분은 자른다 */
+.term-host { position: absolute; inset: 6px 4px 4px 10px; overflow: hidden; touch-action: pan-x pan-y; } /* 다른 화면 크기를 따를 때 넘치는 부분은 자른다. 핀치는 브라우저 확대 대신 글꼴 크기로 */
 .term-host .xterm-viewport { scrollbar-width: thin; scrollbar-color: #2c2c32 transparent; }
 .term-pill {
   position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
