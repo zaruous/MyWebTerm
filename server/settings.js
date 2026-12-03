@@ -10,7 +10,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { sameOrigin } from './auth.js';
 
-const MAX_BODY = 16 * 1024;
+const MAX_BODY = 64 * 1024;
 const MAX_IMAGE = 8 * 1024 * 1024;
 
 const int = (lo, hi, d) => (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : d);
@@ -24,6 +24,22 @@ const str = (max, d, re) => (v) => {
   let s = v.replace(/[\u0000-\u001f\u007f]/g, '');
   if (re) s = s.replace(re, '');
   return s.trim().slice(0, max);
+};
+
+// 명령 팔레트에 등록한 명령: [{ name, cmd, run }] 최대 50개. cmd 는 여러 줄(줄바꿈·탭)만 허용하고 나머지 제어 문자는 지운다.
+// 서버는 실행하지 않는다 — 클라이언트가 고르면 그 터미널에 입력으로 보낼 뿐이다.
+const commands = (v) => {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const c of v) {
+    if (!c || typeof c !== 'object' || typeof c.cmd !== 'string') continue;
+    const cmd = c.cmd.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/\s+$/, '').slice(0, 1000);
+    if (!cmd.trim()) continue;
+    const name = str(60, '')(c.name) || cmd.split('\n')[0].slice(0, 60);
+    out.push({ name, cmd, run: c.run !== false });
+    if (out.length >= 50) break;
+  }
+  return out;
 };
 
 // 키: [정규화 함수(기본값 포함)]
@@ -58,6 +74,7 @@ export const SCHEMA = {
   bgDim: int(0, 80, 30), // 이미지 위 덮개(테마 배경색) %
   termOpacity: int(0, 100, 100), // 터미널 배경색 불투명도 %
   bgScope: oneOf(['terminal', 'app'], 'terminal'),
+  commands,
 };
 
 export function sanitize(obj) {

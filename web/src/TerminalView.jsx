@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
+import { WebLinksAddon } from '@xterm/addon-web-links';
 import { wsUrl } from './api.js';
 import KeyBar, { useKeybar, ctrlChar } from './KeyBar.jsx';
+import { openPalette } from './CommandPalette.jsx';
 import { getSettings, useSettings, settingsReady, updateSettings, fontFamilyOf, fontSizeOf, themeOf, bgActive, withAlpha, fontMobileRange } from './settings.js';
 
 // 처음 붙을 때 가져오는 스크롤백 줄 수(initialLines), 위로 스크롤 시 추가로 가져오는 줄 수(pageLines)는 설정값을 쓴다.
@@ -42,6 +45,61 @@ function PasteConfirm({ text, onOk, onCancel }) {
   );
 }
 
+// 열린 터미널 화면들: 세션 id → { openSearch, input(text), focus }. 명령 팔레트가 활성 터미널을 다룰 때 쓴다.
+export const terminals = new Map();
+
+// 링크 열기: http(s)만, 새 탭에서(이 창을 건드리지 못하게 noopener)
+const openLink = (e, uri) => {
+  if (!/^https?:\/\//i.test(uri)) return;
+  window.open(uri, '_blank', 'noopener,noreferrer');
+};
+
+// 검색 결과 강조 색(검색 애드온 decorations 는 #rrggbb 만 받는다)
+const SEARCH_DECO = {
+  matchBackground: '#7c5c00', matchOverviewRuler: '#d4a017',
+  activeMatchBackground: '#d97706', activeMatchColorOverviewRuler: '#f59e0b',
+};
+
+// 스크롤백 검색 막대. 위(↑) = 더 이전 결과, 아래(↓) = 더 최근 결과.
+// 받아 둔 스크롤백에서 먼저 찾고, 그 위로 더 없으면 서버에 남은 기록에서 찾아 필요한 만큼 더 받아 온다(older).
+function SearchBar({ api, onClose }) {
+  const [q, setQ] = useState('');
+  const [cs, setCs] = useState(false);
+  const [res, setRes] = useState({ index: -1, count: 0 });
+  const [note, setNote] = useState('');
+  const inputRef = useRef(null);
+  useEffect(() => { inputRef.current?.focus(); inputRef.current?.select(); }, []);
+  useEffect(() => api.onResults((r) => setRes(r)), [api]);
+  useEffect(() => { setNote(''); if (q) api.find(q, cs, 'prev', true); else api.clear(); }, [q, cs, api]);
+  const go = async (dir) => {
+    if (!q) return;
+    setNote(dir === 'older' ? '이전 기록에서 찾는 중…' : '');
+    const r = await api.find(q, cs, dir);
+    setNote(r || '');
+  };
+  const counter = !q ? '' : res.count ? `${res.index + 1}/${res.count}${res.count >= 1000 ? '+' : ''}` : '없음';
+  return (
+    <div
+      className="term-search" role="search"
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+        else if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey ? 'next' : 'older'); }
+      }}
+    >
+      <input
+        ref={inputRef} value={q} placeholder="찾기" spellCheck={false} autoCapitalize="off" autoCorrect="off"
+        onChange={(e) => setQ(e.target.value)} aria-label="터미널 출력에서 찾기"
+      />
+      <span className="ts-count">{note || counter}</span>
+      <button type="button" className={`ts-btn ${cs ? 'on' : ''}`} title="대소문자 구분" onClick={() => setCs(!cs)}>Aa</button>
+      <button type="button" className="ts-btn" title="이전(위) 결과 · Enter" onClick={() => go('older')}>↑</button>
+      <button type="button" className="ts-btn" title="다음(아래) 결과 · Shift+Enter" onClick={() => go('next')}>↓</button>
+      <button type="button" className="ts-btn" title="닫기 · Esc" onClick={onClose}>×</button>
+    </div>
+  );
+}
+
 // 클립보드에 쓰기. 보안 연결(https·localhost)이 아니면 navigator.clipboard 가 없어 예전 방식으로
 async function copyText(text) {
   if (navigator.clipboard?.writeText && window.isSecureContext) return navigator.clipboard.writeText(text);
@@ -65,6 +123,8 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
   const fitRef = useRef(null);
   const [paste, setPaste] = useState(null); // 확인 대기 중인 붙여넣기 텍스트
   const [toast, setToast] = useState(''); // 잠깐 보이는 안내(복사했습니다 등)
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchApiRef = useRef(null);
   // 화면 키 막대용: 입력 전송 함수 / 터미널 / 고정 수식키(Ctrl, Alt)
   const sendRef = useRef(null);
   const termRef = useRef(null);
@@ -85,9 +145,13 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     const term = new Terminal({
       ...termOptions(getSettings()), allowProposedApi: true, allowTransparency: true,
       scrollback: initialLines() + LIVE_MARGIN,
+      linkHandler: { activate: openLink }, // OSC 8 링크(ls --hyperlink 등)
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    const search = new SearchAddon({ highlightLimit: 1000 });
+    term.loadAddon(search);
+    term.loadAddon(new WebLinksAddon(openLink)); // 출력에 보이는 http(s) 주소를 클릭(탭)해서 열기
     term.open(hostRef.current);
 
     let ws = null;
@@ -97,6 +161,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     let seq = 0;
     let pendingSeq = 0; // 응답 대기 중인 snapshot
     let pendingKind = null; // 'init' | 'history'
+    let pendingAfter = null; // history 를 받아 다시 그린 뒤 부를 함수(검색이 쓴다). 인자: 이전 맨 윗줄의 새 위치(실패 시 null)
     let prevScrollback = 0;
     let hasMore = false;
     let serverTotal = 0; // 서버가 보관 중인 스크롤백 줄 수(snap 응답의 total)
@@ -109,10 +174,11 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     termRef.current = term;
     const scrollbackLen = () => term.buffer.normal.length - term.rows;
 
-    const requestSnapshot = (lines, kind) => {
-      if (pendingSeq) return;
+    const requestSnapshot = (lines, kind, after = null) => {
+      if (pendingSeq) { after?.(null); return; }
       pendingSeq = ++seq;
       pendingKind = kind;
+      pendingAfter = after;
       prevScrollback = scrollbackLen();
       if (kind === 'history') setLoading(true);
       send({ t: 'snap', seq: pendingSeq, lines, ...(want || { cols: term.cols, rows: term.rows }) });
@@ -134,6 +200,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     const onMessage = (ev) => {
       const m = JSON.parse(ev.data);
       if (m.t === 'out') term.write(m.d);
+      else if (m.t === 'found') { findWait.get(m.seq)?.(m); findWait.delete(m.seq); }
       else if (m.t === 'size') { mine = m.mine; applySize(m.cols, m.rows); }
       else if (m.t === 'snap') {
         // seq 0 = 서버가 먼저 보낸 재동기화(출력이 밀렸다가 따라잡은 경우). 내 요청이 대기 중이면 그 응답이 따로 온다.
@@ -159,6 +226,9 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
             pendingKind = null;
             setLoading(false);
             setAtTop(false);
+            const after = pendingAfter;
+            pendingAfter = null;
+            after?.(kind === 'history' ? Math.max(0, m.lines - prevScrollback) : null);
           });
         });
       } else if (m.t === 'exit') {
@@ -183,6 +253,9 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       ws.onclose = (e) => {
         if (disposed) return;
         pendingSeq = 0;
+        { const after = pendingAfter; pendingAfter = null; after?.(null); }
+        for (const f of findWait.values()) f(null);
+        findWait.clear();
         setLoading(false);
         if (e.code === 4000) { setStatus('gone'); return; }
         setStatus('closed');
@@ -190,6 +263,66 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       };
       ws.onerror = () => {};
     };
+
+    // ---- 스크롤백 검색 ----
+    // 받아 둔 버퍼는 검색 애드온으로 찾고, 맨 위 결과에서 더 위로 가면 서버의 나머지 기록에서 찾아
+    // 가장 가까운 결과가 들어오도록 스크롤백을 더 받은 뒤(history 와 같은 경로) 이어서 찾는다.
+    const findWait = new Map();
+    let findSeq = 0;
+    const askServer = (q, cs) => new Promise((resolve) => {
+      if (ws?.readyState !== 1) { resolve(null); return; }
+      const id = ++findSeq;
+      const timer = setTimeout(() => { findWait.delete(id); resolve(null); }, 10000);
+      findWait.set(id, (r) => { clearTimeout(timer); resolve(r); });
+      send({ t: 'find', seq: id, q, cs, before: scrollbackLen() });
+    });
+    let results = { index: -1, count: 0 };
+    const resultSubs = new Set();
+    const resSub = search.onDidChangeResults((r) => {
+      results = { index: r.resultIndex, count: r.resultCount };
+      for (const f of resultSubs) f(results);
+    });
+    const sopts = (cs, incremental) => ({ caseSensitive: cs, incremental, decorations: SEARCH_DECO });
+    searchApiRef.current = {
+      onResults: (f) => { resultSubs.add(f); f(results); return () => resultSubs.delete(f); },
+      clear: () => { search.clearDecorations(); term.clearSelection(); },
+      // dir: 'prev'(입력 중: 맨 아래에서 가장 가까운 것) | 'older'(위로) | 'next'(아래로). 돌려주는 값 = 잠깐 보일 안내
+      async find(q, cs, dir, incremental) {
+        if (dir === 'next') { search.findNext(q, sopts(cs)); return ''; }
+        if (dir === 'prev') { search.findPrevious(q, sopts(cs, incremental)); return ''; }
+        const atOldest = results.count === 0 || results.index === 0;
+        if (!atOldest || !hasMore || term.buffer.active.type !== 'normal' || pendingSeq) {
+          search.findPrevious(q, sopts(cs));
+          return atOldest && results.count > 1 ? '맨 아래로' : '';
+        }
+        const r = await askServer(q, cs);
+        if (disposed) return '';
+        if (!r) return '찾지 못했습니다(연결)';
+        if (!r.need) {
+          search.findPrevious(q, sopts(cs));
+          return results.count ? '이전 기록에 더 없음' : '없음';
+        }
+        // 가장 가까운 결과 줄 + 화면 한 쪽 여유. 너무 조금씩 받지 않도록 한 번에 pageLines 이상
+        const cur = scrollbackLen();
+        const lines = Math.min(serverTotal || Infinity, Math.max(r.need + term.rows, cur + pageLines()));
+        return new Promise((resolve) => requestSnapshot(lines, 'history', (row) => {
+          if (row == null) { resolve('불러오지 못했습니다'); return; }
+          // 이전에 받아 둔 부분의 맨 윗줄부터 위로 찾는다(검색 애드온은 선택 위치에서 시작)
+          term.select(0, row, 1);
+          search.findPrevious(q, sopts(cs));
+          resolve(`이전 기록에서 ${r.count}건`);
+        }));
+      },
+    };
+    terminals.set(sessionId, {
+      openSearch: () => setSearchOpen(true),
+      // 등록한 명령 보내기: run = 줄마다 Enter 로 실행, 아니면 붙여넣기처럼 입력만(bracketed paste 지원 셸은 실행되지 않음)
+      input: (text, run) => {
+        if (run) send({ t: 'in', d: text.replace(/\r?\n/g, '\r') + '\r' });
+        else term.paste(text);
+      },
+      focus: () => term.focus(),
+    });
 
     // 크기 조정: 이 화면에 맞는 칸 수를 서버에 알린다(실제 크기는 서버가 정해 돌려준다).
     // 보이지 않는(크기 0) 상태에서는 건너뛴다
@@ -435,6 +568,9 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       wrapEl.removeEventListener('keydown', claim, { capture: true });
       fitRef.current = null;
       focusSub?.();
+      resSub.dispose();
+      terminals.delete(sessionId);
+      searchApiRef.current = null;
       dataSub.dispose(); binSub.dispose(); scrollSub.dispose();
       ws?.close();
       sendRef.current = null;
@@ -503,8 +639,11 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       {status === 'closed' && <div className="term-pill warn">연결 끊김 · 재연결 중…</div>}
       {status === 'gone' && <div className="term-overlay">세션이 종료되었습니다</div>}
       {exited && status === 'open' && <div className="term-pill muted bottom">프로세스 종료됨</div>}
+      {searchOpen && searchApiRef.current && (
+        <SearchBar api={searchApiRef.current} onClose={() => { searchApiRef.current?.clear(); setSearchOpen(false); termRef.current?.focus(); }} />
+      )}
       {paste != null && <PasteConfirm text={paste} onOk={() => finishPaste(true)} onCancel={() => finishPaste(false)} />}
-      {showKeys && <KeyBar mods={mods} onKey={onKey} onMod={onMod} />}
+      {showKeys && <KeyBar mods={mods} onKey={onKey} onMod={onMod} onPalette={openPalette} />}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DockviewReact, DockviewDefaultTab, themeDark } from 'dockview-react';
-import TerminalView from './TerminalView.jsx';
+import TerminalView, { terminals } from './TerminalView.jsx';
+import CommandPalette, { paletteHost, openPalette } from './CommandPalette.jsx';
 import { askConfirm, ConfirmHost } from './ConfirmDialog.jsx';
 import Sidebar from './Sidebar.jsx';
 import NewSessionDialog from './NewSessionDialog.jsx';
@@ -76,6 +77,9 @@ function GroupActions({ group, containerApi }) {
       </button>
       <button title="아래로 분할" onClick={() => focusRef.current({ group, direction: 'below', cwd: groupCwd(group) })}>
         <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M1.5 8h13" /></svg>
+      </button>
+      <button title="명령 팔레트 (Ctrl+Shift+P)" onClick={openPalette}>
+        <svg viewBox="0 0 16 16"><path d="M5.5 5.5h5v5h-5zM5.5 5.5H4a1.5 1.5 0 1 1 1.5-1.5zM10.5 5.5V4A1.5 1.5 0 1 1 12 5.5zM10.5 10.5H12a1.5 1.5 0 1 1-1.5 1.5zM5.5 10.5V12A1.5 1.5 0 1 1 4 10.5z" /></svg>
       </button>
       <button className={keys ? 'on' : ''} title={keys ? '화면 키 숨기기' : '화면 키 보이기 (Esc·Tab·Ctrl·방향키)'} onClick={toggleKeybar}>
         <svg viewBox="0 0 16 16"><rect x="1.5" y="4" width="13" height="8.5" rx="1.5" /><path d="M4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 10h6" /></svg>
@@ -210,6 +214,10 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 720);
   const [picker, setPicker] = useState(null); // 새 터미널 대화상자: { where, cwd } | null
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  paletteHost.open = () => setPaletteOpen(true);
+  const activeIdRef = useRef(null);
+  activeIdRef.current = activeId;
   const keys = useKeybar();
   const st = useSettings();
   const bgOn = bgActive(st);
@@ -260,6 +268,52 @@ export default function App() {
   }, [openSession]);
   focusRef.current = createSession;
   pickRef.current = (where = {}) => setPicker({ where, cwd: where.group ? groupCwd(where.group) : undefined });
+
+  // 단축키: Ctrl+Shift+P 명령 팔레트, Ctrl+Shift+F 활성 터미널에서 찾기 (터미널보다 먼저 가로챈다)
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'p') { e.preventDefault(); e.stopPropagation(); setPaletteOpen(true); }
+      else if (k === 'f') {
+        const t = terminals.get(activeIdRef.current);
+        if (!t) return;
+        e.preventDefault(); e.stopPropagation(); t.openSearch();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
+  // 팔레트의 앱 동작과 터미널 목록
+  const paletteActions = () => {
+    const group = dock?.activeGroup;
+    const active = terminals.get(activeId);
+    const mobile = window.innerWidth <= 720;
+    const done = (f) => () => { setPaletteOpen(false); f(); };
+    const list = [];
+    if (active) list.push({ id: 'find', label: '터미널 출력에서 찾기', keys: 'Ctrl+Shift+F', keywords: 'search find 검색 스크롤백', run: done(() => active.openSearch()) });
+    list.push(
+      { id: 'new', label: '새 터미널', keywords: 'new terminal', run: done(() => { quickNew(); if (mobile) setSidebarOpen(false); }) },
+      { id: 'new-at', label: '폴더 골라 새 터미널…', keywords: 'folder cwd', run: done(() => setPicker({ where: {} })) },
+    );
+    if (group) {
+      list.push(
+        { id: 'split-r', label: '오른쪽으로 분할', keywords: 'split right', run: done(() => focusRef.current({ group, direction: 'right', cwd: groupCwd(group) })) },
+        { id: 'split-b', label: '아래로 분할', keywords: 'split down below', run: done(() => focusRef.current({ group, direction: 'below', cwd: groupCwd(group) })) },
+      );
+    }
+    list.push(
+      { id: 'sidebar', label: sidebarOpen ? '목록 닫기' : '목록 열기', keywords: 'sidebar list', run: done(() => setSidebarOpen(!sidebarOpen)) },
+      { id: 'keys', label: keys ? '화면 키 숨기기' : '화면 키 보이기', keywords: 'keybar keyboard', run: done(toggleKeybar) },
+      { id: 'settings', label: '설정', keywords: 'settings preferences', run: done(() => setSettingsOpen(true)) },
+    );
+    for (const s of sessionsRef.current) {
+      if (s.id === activeId) continue;
+      list.push({ id: `open-${s.id}`, label: `터미널로 이동: ${s.name}`, hint: s.cwd, keywords: 'open switch terminal', run: done(() => openSession(s.id)) });
+    }
+    return list;
+  };
 
   // 모바일: 화면 키보드가 올라오면 보이는 영역(visualViewport)에 맞춰 앱 높이를 줄인다 → 터미널 refit
   useEffect(() => {
@@ -367,6 +421,9 @@ export default function App() {
             await createSession({ ...picker.where, cwd, name });
           }}
         />
+      )}
+      {paletteOpen && (
+        <CommandPalette actions={paletteActions()} terminal={terminals.get(activeId) || null} onClose={() => setPaletteOpen(false)} />
       )}
       <ConfirmHost />
     </div>

@@ -358,3 +358,58 @@ select.dlg-input { appearance: auto; }
 .confirm-btns { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .btn.danger { background: #f8717122; border-color: #f8717155; color: #fca5a5; }
 .btn.danger:hover { background: #f8717133; }
+
+/* ---------- 스크롤백 검색 막대 ---------- */
+.term-search {
+  position: absolute; z-index: 7; top: 6px; right: 14px; display: flex; align-items: center; gap: 2px;
+  background: var(--sidebar); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px #0009; padding: 4px; color: var(--text);
+  max-width: calc(100% - 20px);
+}
+.term-search input {
+  width: 200px; min-width: 0; flex: 1 1 auto; height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); outline: none; font: 13px "JetBrains Mono", Consolas, ui-monospace, monospace;
+}
+.term-search input:focus { border-color: #3a3a42; }
+.ts-count { min-width: 54px; padding: 0 6px; color: var(--muted); font-size: 11.5px; text-align: center; white-space: nowrap; }
+.ts-btn { width: 28px; height: 28px; border-radius: 6px; border: 0; background: transparent; color: var(--muted); cursor: pointer; flex: 0 0 auto; }
+.ts-btn:hover { background: var(--hover); color: var(--text); }
+.ts-btn.on { color: var(--accent); background: #8ea2ff1f; }
+.term-wrap.has-keys .term-search { top: 6px; }
+
+/* ---------- 명령 팔레트 ---------- */
+.cp-backdrop { place-items: start center; padding-top: min(12vh, 90px); }
+.dlg.cp { width: min(560px, 100%); padding: 10px; gap: 8px; }
+.cp-input { font-size: 14px; height: 38px; }
+.cp-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; flex: 1 1 auto; max-height: 52vh; }
+.cp-item { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 7px; cursor: pointer; min-height: 38px; }
+.cp-item.on { background: var(--active); }
+.cp-item.disabled { opacity: .45; cursor: default; }
+.cp-text { flex: 1 1 auto; min-width: 0; }
+.cp-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-hint { color: var(--faint); font: 11.5px "JetBrains Mono", Consolas, ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-badge { flex: 0 0 auto; font-size: 10.5px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+.cp-badge.run { color: var(--green); border-color: #4ade8055; }
+.cp-tools { display: flex; gap: 2px; flex: 0 0 auto; }
+.cp-tools button { width: 26px; height: 26px; border: 0; border-radius: 5px; background: transparent; color: var(--faint); cursor: pointer; }
+.cp-tools button:hover { background: var(--hover); color: var(--text); }
+.cp-tools button:disabled { opacity: .3; cursor: default; }
+.cp-kbd { flex: 0 0 auto; font: 11px "JetBrains Mono", Consolas, monospace; color: var(--faint); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
+.cp-foot { color: var(--faint); font-size: 11.5px; padding: 0 2px; }
+.cp-form { display: flex; flex-direction: column; }
+.cp-cmd { resize: vertical; min-height: 64px; }
+.cp-run { margin-top: 10px; }
+.kb-key.palette { color: var(--accent); }
+
+@media (hover: none) and (pointer: coarse) {
+  .cp-item { min-height: 46px; }
+  .cp-tools button { width: 34px; height: 34px; }
+  .ts-btn { width: 34px; height: 34px; }
+  .cp-kbd { display: none; }
+  .term-search { left: 8px; right: 8px; }
+}
+@media (max-width: 720px) {
+  .cp-backdrop { padding: 8px; padding-top: 8px; }
+  .dlg.cp { max-height: calc(var(--vvh, 100vh) - 16px); }
+  .cp-list { max-height: none; }
+  .cp-foot { display: none; }
+}

@@ -269,6 +269,9 @@ function attachTerminal(ws, session) {
     if (m.t === 'in' && typeof m.d === 'string') session.write(m.d);
     else if (m.t === 'resize') session.setWant(client, m.cols, m.rows);
     else if (m.t === 'claim') { client.active = Date.now(); session.claimSize(client); }
+    else if (m.t === 'find' && typeof m.q === 'string' && m.q && m.q.length <= 200) {
+      session.find(m.q, m.cs === true, m.before, (r) => sendTerm(ws, { t: 'found', seq: m.seq, ...r }));
+    }
     else if (m.t === 'snap') {
       const lines = Math.min(MAX_SNAPSHOT_LINES, Math.max(0, m.lines | 0));
       lastLines = lines;

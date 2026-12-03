@@ -72,13 +72,14 @@ const KEYS = [
  * mods: { ctrl, alt } (한 번 누르면 다음 입력 한 번에만 적용되는 고정 수식키)
  * onKey(seqFn|string), onMod('ctrl'|'alt')
  */
-export default function KeyBar({ mods, onKey, onMod }) {
+export default function KeyBar({ mods, onKey, onMod, onPalette }) {
   return (
     <div
       className="keybar"
       // 버튼이 포커스를 가져가면 모바일 키보드가 닫히므로 막는다
       onMouseDown={(e) => e.preventDefault()}
     >
+      {onPalette && <button type="button" tabIndex={-1} className="kb-key palette" title="명령 팔레트" onClick={onPalette}>⌘</button>}
       {KEYS.map((k) => (
         <button
           key={k.id}

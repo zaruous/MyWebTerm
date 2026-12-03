@@ -236,6 +236,29 @@ class Session extends EventEmitter {
     });
   }
 
+  /**
+   * 클라이언트가 아직 받지 않은 스크롤백(아래에서 `before`줄 위쪽)에서 q 를 찾는다(일반 글자 검색, 정규식 아님).
+   * 자동 줄바꿈으로 이어진 줄은 한 줄로 보고 찾는다. 결과: { count: 찾은 줄 수, need: 가장 가까운 결과까지 받아야 할 스크롤백 줄 수(없으면 0) }
+   */
+  find(q, caseSensitive, before, cb) {
+    this.term.write('', () => {
+      const buf = this.term.buffer.normal;
+      const available = Math.max(0, buf.length - this.term.rows);
+      const limit = available - Math.max(0, before | 0); // 이 줄보다 위(작은 번호)에서 시작하는 줄만
+      const needle = caseSensitive ? q : q.toLowerCase();
+      let count = 0, nearest = -1;
+      let y = 0;
+      while (y < limit) {
+        const start = y;
+        let text = buf.getLine(y)?.translateToString(true) ?? '';
+        while (y + 1 < buf.length && buf.getLine(y + 1)?.isWrapped) text += buf.getLine(++y)?.translateToString(true) ?? '';
+        y++;
+        if ((caseSensitive ? text : text.toLowerCase()).includes(needle)) { count++; nearest = start; }
+      }
+      cb({ count, need: nearest < 0 ? 0 : available - nearest });
+    });
+  }
+
   kill() {
     clearTimeout(this.flushTimer);
     clearTimeout(this.metaTimer);
