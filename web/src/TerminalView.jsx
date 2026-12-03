@@ -42,6 +42,17 @@ function PasteConfirm({ text, onOk, onCancel }) {
   );
 }
 
+// 클립보드에 쓰기. 보안 연결(https·localhost)이 아니면 navigator.clipboard 가 없어 예전 방식으로
+async function copyText(text) {
+  if (navigator.clipboard?.writeText && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  if (!ok) throw new Error('copy failed');
+}
+
 export default function TerminalView({ sessionId, exited, onFocus }) {
   const hostRef = useRef(null);
   const [status, setStatus] = useState('connecting'); // connecting | open | closed | gone
@@ -53,6 +64,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
   const st = useSettings();
   const fitRef = useRef(null);
   const [paste, setPaste] = useState(null); // 확인 대기 중인 붙여넣기 텍스트
+  const [toast, setToast] = useState(''); // 잠깐 보이는 안내(복사했습니다 등)
   // 화면 키 막대용: 입력 전송 함수 / 터미널 / 고정 수식키(Ctrl, Alt)
   const sendRef = useRef(null);
   const termRef = useRef(null);
@@ -200,6 +212,20 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     const ro = new ResizeObserver(() => { clearTimeout(fitTimer); fitTimer = setTimeout(safeFit, 30); });
     ro.observe(hostRef.current);
 
+    // 복사: 선택한 상태에서 Enter(또는 Ctrl+Shift+C). Ctrl+C 는 셸의 중단(^C)으로 그대로 둔다.
+    let toastTimer = null;
+    const showToast = (msg) => { setToast(msg); clearTimeout(toastTimer); toastTimer = setTimeout(() => setToast(''), 1500); };
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== 'keydown' || !term.hasSelection()) return true;
+      const enter = e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+      const ctrlShiftC = e.ctrlKey && e.shiftKey && (e.key === 'C' || e.key === 'c');
+      if (!enter && !ctrlShiftC) return true;
+      e.preventDefault();
+      const text = term.getSelection();
+      term.clearSelection();
+      copyText(text).then(() => showToast('복사했습니다'), () => showToast('복사하지 못했습니다'));
+      return false;
+    });
     const dataSub = term.onData((d) => send({ t: 'in', d: applyMods(d) }));
     const binSub = term.onBinary((d) => send({ t: 'in', d }));
     const scrollSub = term.onScroll((y) => {
@@ -258,10 +284,42 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       touch.y = p.clientY; touch.t = e.timeStamp;
       wheelBy(dy);
     };
+    // 탭으로 커서 옮기기: 커서가 있는 줄(줄바꿈으로 이어진 줄 포함)을 누르면 그 자리까지 ←/→ 를 보낸다.
+    // 셸·Claude Code 입력처럼 화살표로 커서가 움직이는 곳에서 가운데 글자를 고칠 수 있게. 마우스 모드 앱은 건드리지 않는다.
+    const tapMoveCursor = (p) => {
+      const buf = term.buffer.active;
+      if (term.modes.mouseTrackingMode !== 'none' || buf.viewportY !== buf.baseY) return;
+      const screen = term.element?.querySelector('.xterm-screen');
+      if (!screen) return;
+      const r = screen.getBoundingClientRect();
+      const col = Math.floor((p.clientX - r.left) / (r.width / term.cols));
+      const row = Math.floor((p.clientY - r.top) / (r.height / term.rows));
+      if (col < 0 || col >= term.cols || row < 0 || row >= term.rows) return;
+      const tRow = buf.viewportY + row, cRow = buf.baseY + buf.cursorY, cCol = buf.cursorX;
+      if (tRow === cRow && col === cCol) return;
+      // 같은 논리 줄(자동 줄바꿈으로 이어진 줄)인지
+      const lo = Math.min(tRow, cRow), hi = Math.max(tRow, cRow);
+      for (let y = lo + 1; y <= hi; y++) if (!buf.getLine(y)?.isWrapped) return;
+      // 두 위치 사이의 글자 수(넓은 글자는 한 글자, 그 뒤 빈 칸은 세지 않음)
+      const before = tRow < cRow || (tRow === cRow && col < cCol);
+      let [y, x] = before ? [tRow, col] : [cRow, cCol];
+      const [ey, ex] = before ? [cRow, cCol] : [tRow, col];
+      let n = 0;
+      while (y < ey || (y === ey && x < ex)) {
+        const cell = buf.getLine(y)?.getCell(x);
+        if (!cell || cell.getWidth() !== 0) n++;
+        if (++x >= term.cols) { x = 0; y++; }
+      }
+      if (!n || n > 2000) return;
+      const app = term.modes.applicationCursorKeysMode;
+      const key = before ? (app ? '\x1bOD' : '\x1b[D') : (app ? '\x1bOC' : '\x1b[C');
+      send({ t: 'in', d: key.repeat(n) });
+    };
     const onTouchEnd = (e) => {
       if (![...e.changedTouches].some((x) => x.identifier === touch.id)) return;
       const wasMoving = touch.moving;
       touch.id = null; touch.moving = false;
+      if (!wasMoving && e.changedTouches.length === 1) tapMoveCursor(e.changedTouches[0]);
       if (!wasMoving || Math.abs(touch.v) < 0.3 || e.timeStamp - touch.t > 100) return;
       let v = touch.v, last = performance.now();
       const step = (now) => {
@@ -286,6 +344,48 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       setPaste(text);
     };
     hostRef.current.addEventListener('paste', onPaste, { capture: true });
+    // 안드로이드 키보드(삼성 키보드·천지인 등) 중복 입력 막기:
+    // 키를 누르면 keyCode 229 키다운 뒤 input(insertText) 이 오는데, xterm 은 229 키다운으로 입력칸 값 변화를 한 번,
+    // insertText 이벤트로 한 번 더 보내 공백·숫자·한 번에 확정한 단어가 두 번 들어간다('플립7.플립7.').
+    // 229 키다운 직후의 조합 아닌 insertText 는 xterm 에 닿기 전에(부모 캡처 단계) 막아 229 경로로 한 번만 보낸다.
+    let last229 = false, composing = false;
+    // 새 키가 오면 입력칸 되돌리기를 미룬다(xterm 이 이전 값을 읽고 비교하는 사이에 끼어들지 않게)
+    const onKeyDown229 = (e) => { last229 = e.keyCode === 229; clearTimeout(clearTimer); };
+    const onCompStart = () => { composing = true; clearTimeout(clearTimer); };
+    const onCompEnd = () => { composing = false; };
+    // xterm 은 숨은 입력칸(textarea)을 비우지 않아 친 글이 계속 쌓이고, 229 뒤 값 비교에서 길이가 같은 변경(천지인으로 '가'→'개')이면
+    // 입력칸 전체를 다시 보낸다 → 긴 글을 치면 앞부분이 통째로 반복된다. 터치 기기에서는 조합이 끝나 xterm 이 보낸 뒤 입력칸을 되돌린다.
+    // 완전히 비우지 않고 공백 한 칸을 남긴다: 키보드의 백스페이스가 '앞 글자 지우기'로 오면 지울 글자가 있어야
+    // xterm 이 길이 감소를 보고 DEL 을 보낸다(빈 칸이면 지우기 자체가 일어나지 않음).
+    const touchDevice = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const PAD = ' ';
+    let clearTimer = null;
+    const resetTextarea = () => {
+      const ta = term.textarea;
+      if (!ta || composing || ta.value === PAD) return;
+      ta.value = PAD;
+      ta.setSelectionRange(PAD.length, PAD.length);
+    };
+    const clearTextareaSoon = () => {
+      if (!touchDevice) return;
+      clearTimeout(clearTimer);
+      // xterm 의 처리(setTimeout 0)가 끝난 뒤에
+      clearTimer = setTimeout(resetTextarea, 30);
+    };
+    const onTaFocus = () => { if (touchDevice) resetTextarea(); };
+    term.textarea?.addEventListener('focus', onTaFocus);
+    const onInputDedupe = (e) => {
+      const dup = touchDevice && last229 && !composing && !e.isComposing && e.inputType === 'insertText' && e.target === term.textarea;
+      last229 = false;
+      if (dup) e.stopImmediatePropagation();
+      if (!composing && !e.isComposing) clearTextareaSoon();
+    };
+    const onCompEndClear = () => clearTextareaSoon();
+    hostRef.current.addEventListener('keydown', onKeyDown229, { capture: true });
+    hostRef.current.addEventListener('compositionstart', onCompStart, { capture: true });
+    hostRef.current.addEventListener('compositionend', onCompEnd, { capture: true });
+    hostRef.current.addEventListener('input', onInputDedupe, { capture: true });
+    hostRef.current.addEventListener('compositionend', onCompEndClear);
     const wrapEl = hostRef.current.parentElement;
     wrapEl.addEventListener('pointerdown', claim, { capture: true });
     wrapEl.addEventListener('keydown', claim, { capture: true });
@@ -305,11 +405,19 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       ro.disconnect();
       el?.removeEventListener('wheel', onWheel, { capture: true });
       stopFling();
+      clearTimeout(toastTimer);
       el?.removeEventListener('touchstart', onTouchStart, { capture: true });
       el?.removeEventListener('touchmove', onTouchMove, { capture: true });
       el?.removeEventListener('touchend', onTouchEnd, { capture: true });
       el?.removeEventListener('touchcancel', onTouchEnd, { capture: true });
       el?.removeEventListener('paste', onPaste, { capture: true });
+      el?.removeEventListener('keydown', onKeyDown229, { capture: true });
+      el?.removeEventListener('compositionstart', onCompStart, { capture: true });
+      el?.removeEventListener('compositionend', onCompEnd, { capture: true });
+      el?.removeEventListener('input', onInputDedupe, { capture: true });
+      el?.removeEventListener('compositionend', onCompEndClear);
+      term.textarea?.removeEventListener('focus', onTaFocus);
+      clearTimeout(clearTimer);
       wrapEl.removeEventListener('pointerdown', claim, { capture: true });
       wrapEl.removeEventListener('keydown', claim, { capture: true });
       fitRef.current = null;
@@ -376,6 +484,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     <div className={`term-wrap ${showKeys ? 'has-keys' : ''} ${st.theme === 'light' ? 'light' : ''} ${bgActive(st) ? 'bg-on' : ''}`} style={{ background: termTheme(st).background }}>
       <div className="term-host" ref={hostRef} />
       {loading && <div className="term-pill">이전 내용 불러오는 중…</div>}
+      {toast && <div className="term-pill">{toast}</div>}
       {!loading && atTop && <div className="term-pill muted">처음입니다</div>}
       {status === 'connecting' && <div className="term-pill">연결 중…</div>}
       {status === 'closed' && <div className="term-pill warn">연결 끊김 · 재연결 중…</div>}

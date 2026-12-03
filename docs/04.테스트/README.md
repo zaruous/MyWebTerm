@@ -15,6 +15,8 @@ WEBXTERM_DATA_DIR=<임시 폴더> PORT=7699 node server/index.js --local
 - 설정 `gpu: false` 로 두면 xterm 이 DOM 으로 그려서 `.xterm-rows` 에서 줄 내용을 읽을 수 있다(WebGL 이면 캔버스라 못 읽음).
 - 여러 기기 동시 접속은 Playwright 에서 브라우저 컨텍스트를 따로 만든다(예: 1280×800 데스크톱 + 390×844 `isMobile, hasTouch`).
 - 터치는 CDP `Input.dispatchTouchEvent` 로 보낸다. `Input.synthesizeScrollGesture` 는 touchmove 를 내지 않아 쓸 수 없었다.
+- 휴대폰 배율은 `deviceScaleFactor` 만으로는 흉내일 뿐이다(`devicePixelRatio` 는 2인데 실제 픽셀 크기는 1배라 WebGL 캔버스가 어긋나 가짜 증상이 난다). 브라우저를 `--force-device-scale-factor=N` 으로 띄우고 컨텍스트도 `deviceScaleFactor: N` 으로 맞춘다.
+- 클립보드는 컨텍스트에 `permissions: ['clipboard-read', 'clipboard-write']` 를 주고 `navigator.clipboard.readText()` 로 확인한다.
 
 ## 바꿀 때 다시 확인할 항목
 
@@ -23,6 +25,9 @@ WEBXTERM_DATA_DIR=<임시 폴더> PORT=7699 node server/index.js --local
 | 스크롤백 페이징 | `TerminalView.jsx` 의 snapshot→reset→scrollToLine, 휠 차단, 서버 `pending` | 수천 줄 출력 → 새로고침 → 맨 위까지 올리기. 불러오기 경계에서 위치가 튀지 않고 1번 줄까지 도달 |
 | 터미널 크기 | `resize`/`claim`/`size` 메시지, `sizeOwner` | 두 화면 동시 접속: 열기만 하면 크기 유지, 조작한 쪽 크기로 바뀜, 두 화면 모두 깨지지 않음, 주인이 닫히면 남은 쪽 크기 |
 | 터치 | 터치 핸들러 | 모바일: 끌어 올리기·내리기, 맨 위에서 이전 내용 불러오기, 탭하면 입력 포커스 |
+| 복사·선택 | 키 처리, 테마 선택 색 | 선택 후 Enter/Ctrl+Shift+C 는 복사(셸로 안 감), Ctrl+C 는 `^C`, 테마별 선택 영역이 보임 |
+| 탭으로 커서 | `tapMoveCursor` | 같은 줄 탭 → 커서 이동, 한글 섞인 줄에서 정확한 글자 위치(`가나다라` 에서 `다` 탭 후 입력 → `가나X다라`), 다른 줄·스크롤 중엔 무시 |
+| 안드로이드 입력 | 229·`input` 처리, 숨은 입력칸 | CDP 로 229 키다운 + `imeSetComposition`/`insertText`: 공백·한 번에 확정한 단어가 한 번만, 긴 문장(14단어) 그대로, 천지인식 교체, 안드로이드식 백스페이스가 DEL. 데스크톱 한글 입력은 그대로 |
 | 출력 밀림 | `LAG_*`, 재동기화 | 소켓을 멈춘 채 대량 출력 → 연결 유지, 따라잡은 뒤 마지막 출력까지 복구 |
 | 인증 | `auth.js`, `oauth.js` | 미로그인 → 로그인 페이지, 허용 안 된 계정 거부, 외부 Origin 403, 잘못된 요청에도 서버 생존 |
 | 한글 | 입력 처리 | 조합 중 글자는 안 보내고 확정 글자만, 백스페이스 한 글자씩, 새로고침 후 화면 동일 |

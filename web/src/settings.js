@@ -73,14 +73,14 @@ export const THEMES = {
     label: '기본',
     colors: {
       background: '#0e0e10', foreground: '#e4e4e7', cursor: '#e4e4e7', cursorAccent: '#0e0e10',
-      selectionBackground: '#3f3f4680', ...ANSI_DARK,
+      selectionBackground: '#3b5bdbcc', selectionForeground: '#ffffff', selectionInactiveBackground: '#3b5bdb80', ...ANSI_DARK,
     },
   },
   soft: {
     label: '부드러운',
     colors: {
       background: '#1f2329', foreground: '#c9ced6', cursor: '#9fb3ff', cursorAccent: '#1f2329',
-      selectionBackground: '#4b556680',
+      selectionBackground: '#4c6ef5cc', selectionForeground: '#ffffff', selectionInactiveBackground: '#4c6ef580',
       black: '#2a2f37', red: '#e08080', green: '#9cc98a', yellow: '#e3c27a', blue: '#7fa7e8',
       magenta: '#c49ae0', cyan: '#6fc1c9', white: '#c9ced6',
       brightBlack: '#5c6370', brightRed: '#eba3a3', brightGreen: '#b5d9a6', brightYellow: '#ecd39f',
@@ -91,7 +91,7 @@ export const THEMES = {
     label: '밝은',
     colors: {
       background: '#fafafa', foreground: '#27272a', cursor: '#27272a', cursorAccent: '#fafafa',
-      selectionBackground: '#93c5fd80',
+      selectionBackground: '#60a5facc', selectionForeground: '#0b1220', selectionInactiveBackground: '#93c5fd99',
       black: '#27272a', red: '#c62828', green: '#2e7d32', yellow: '#a16207', blue: '#1d4ed8',
       magenta: '#9333ea', cyan: '#0e7490', white: '#a1a1aa',
       brightBlack: '#71717a', brightRed: '#dc2626', brightGreen: '#16a34a', brightYellow: '#ca8a04',
