@@ -42,6 +42,10 @@ const commands = (v) => {
   return out;
 };
 
+// 사이드 패널 터미널 순서(사용자가 끌어서 정함): 세션 id(UUID) 목록, 최대 100개. 없는 id 는 클라이언트가 무시한다
+const sessionOrder = (v) => (Array.isArray(v)
+  ? [...new Set(v.filter((x) => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 100) : []);
+
 // 키: [정규화 함수(기본값 포함)]
 export const SCHEMA = {
   fontSize: int(10, 24, 13),
@@ -75,6 +79,7 @@ export const SCHEMA = {
   termOpacity: int(0, 100, 100), // 터미널 배경색 불투명도 %
   bgScope: oneOf(['terminal', 'app'], 'terminal'),
   commands,
+  sessionOrder,
 };
 
 export function sanitize(obj) {

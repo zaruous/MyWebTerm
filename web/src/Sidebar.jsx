@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { useSettings, updateSettings } from './settings.js';
 
 function ago(t, now) {
   const s = Math.max(0, Math.round((now - t) / 1000));
@@ -18,48 +19,100 @@ function shortPath(p) {
 // 터치 기기: 꾹 누르면 브라우저가 끌기(draggable)를 시작해 터치가 취소되므로 끌기를 쓰지 않는다(도킹 끌기는 PC 용)
 const coarse = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false);
 
-function Item({ s, active, open, busy, now, dragMime, onOpen, onRename, onKill }) {
+// 순서 바꾸기: 끄는 터미널(dragId)을 target 앞(after=false)·뒤에 놓는다. 지금 있는 터미널 전체 순서를 저장
+function reorder(ids, dragId, targetId, after) {
+  if (dragId === targetId) return null;
+  const rest = ids.filter((id) => id !== dragId);
+  const i = rest.indexOf(targetId);
+  if (i < 0 || !ids.includes(dragId)) return null;
+  rest.splice(after ? i + 1 : i, 0, dragId);
+  return rest.join() === ids.join() ? null : rest;
+}
+// 끄는 위치(clientY)가 항목 위쪽 반이면 앞, 아래쪽 반이면 뒤
+const dropAt = (el, y) => {
+  const r = el.getBoundingClientRect();
+  return { id: el.dataset.id, after: y > r.top + r.height / 2 };
+};
+
+function Item({ s, active, open, busy, now, dragMime, drop, dragging, onOpen, onRename, onKill, onDropHint, onDropOn, onTouchDrag }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(s.name);
 
   useEffect(() => { if (!editing) setName(s.name); }, [s.name, editing]);
 
   // 휴대폰: 꾹 누르면(500ms) 이름 바꾸기. 손을 뗄 때 편집을 시작해야(사용자 동작 안) 입력칸 초점과 함께 키보드가 뜬다
-  const press = useRef({ timer: 0, x: 0, y: 0, ready: false });
+  // 꾹 누른 뒤 손을 떼지 않고 움직이면 순서 바꾸기(끌기)
+  const press = useRef({ timer: 0, x: 0, y: 0, ready: false, drag: false });
+  const liRef = useRef(null);
   const cancelPress = () => { clearTimeout(press.current.timer); press.current.timer = 0; };
   useEffect(() => cancelPress, []);
   const onTouchStart = (e) => {
     if (editing || e.touches.length !== 1 || e.target.closest('button')) return;
     const t = e.touches[0];
-    press.current = { x: t.clientX, y: t.clientY, ready: false, timer: setTimeout(() => {
+    press.current = { x: t.clientX, y: t.clientY, ready: false, drag: false, timer: setTimeout(() => {
       press.current.ready = true;
       navigator.vibrate?.(15);
     }, 500) };
   };
-  const onTouchMove = (e) => {
-    const t = e.touches[0], p = press.current;
-    if (t && Math.hypot(t.clientX - p.x, t.clientY - p.y) > 8) { cancelPress(); p.ready = false; }
-  };
+  // touchmove 는 목록 스크롤을 막아야 해서(preventDefault) passive 가 아닌 리스너로 단다(React 는 passive)
+  useEffect(() => {
+    const el = liRef.current;
+    if (!el) return;
+    const move = (e) => {
+      const t = e.touches[0], p = press.current;
+      if (!t) return;
+      if (p.drag || (p.ready && Math.hypot(t.clientX - p.x, t.clientY - p.y) > 8)) {
+        e.preventDefault();
+        p.drag = true;
+        onTouchDrag('move', s.id, t.clientX, t.clientY);
+      } else if (Math.hypot(t.clientX - p.x, t.clientY - p.y) > 8) { cancelPress(); p.ready = false; }
+    };
+    el.addEventListener('touchmove', move, { passive: false });
+    return () => el.removeEventListener('touchmove', move);
+  }, [s.id, onTouchDrag]);
   const onTouchEnd = (e) => {
     cancelPress();
-    if (!press.current.ready) return;
-    press.current.ready = false;
+    const p = press.current;
+    if (p.drag) { p.drag = false; p.ready = false; e.preventDefault(); onTouchDrag('end', s.id); return; }
+    if (!p.ready) return;
+    p.ready = false;
     e.preventDefault(); // 뒤따르는 클릭(터미널 열기)을 막는다
     flushSync(() => setEditing(true));
+  };
+  const onTouchCancel = () => {
+    cancelPress();
+    if (press.current.drag) onTouchDrag('cancel', s.id);
+    press.current.ready = false; press.current.drag = false;
   };
   const commit = () => { setEditing(false); if (name.trim() && name !== s.name) onRename(s.id, name.trim()); };
   const state = s.exited ? 'exited' : busy ? 'busy' : 'idle';
 
   return (
     <li
-      className={`item ${active ? 'active' : ''} ${open ? 'open' : ''}`}
+      ref={liRef} data-id={s.id}
+      className={`item ${active ? 'active' : ''} ${open ? 'open' : ''} ${dragging ? 'dragging' : ''} ${drop?.id === s.id ? (drop.after ? 'drop-after' : 'drop-before') : ''}`}
       draggable={!editing && !coarse}
-      onDragStart={(e) => { e.dataTransfer.setData(dragMime, s.id); e.dataTransfer.effectAllowed = 'copyMove'; }}
+      onDragStart={(e) => { e.dataTransfer.setData(dragMime, s.id); e.dataTransfer.effectAllowed = 'copyMove'; onDropHint(null, s.id); }}
+      onDragEnd={() => onDropHint(null, null)}
+      // 다른 항목 위로 끌고 오면 순서 바꾸기(도킹 영역에 놓으면 지금처럼 도킹)
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes(dragMime)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        onDropHint(dropAt(e.currentTarget, e.clientY));
+      }}
+      onDrop={(e) => {
+        const id = e.dataTransfer.getData(dragMime);
+        if (!id) return;
+        e.preventDefault();
+        const d = dropAt(e.currentTarget, e.clientY);
+        onDropOn(id, d.id, d.after);
+      }}
       onClick={() => !editing && onOpen(s.id)}
       onDoubleClick={(e) => { e.stopPropagation(); setEditing(true); }}
-      onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={cancelPress}
-      onContextMenu={(e) => { if (press.current.timer || press.current.ready) e.preventDefault(); }}
-      title="클릭: 열기 · 더블클릭(휴대폰은 꾹 누르기): 이름 변경 · 끌어서 원하는 위치에 도킹"
+      onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}
+      onContextMenu={(e) => { if (press.current.timer || press.current.ready || press.current.drag) e.preventDefault(); }}
+      title="클릭: 열기 · 더블클릭(휴대폰은 꾹 누르기): 이름 변경 · 목록 안에서 끌면 순서 변경(휴대폰은 꾹 누른 채 이동) · 터미널 영역으로 끌면 도킹"
     >
       <span className={`dot ${state}`} />
       <div className="item-body">
@@ -94,10 +147,45 @@ export default function Sidebar({ sessions, activity, online, activeId, openIds,
   const [q, setQ] = useState('');
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 2000); return () => clearInterval(t); }, []);
 
-  const list = (sessions || [])
+  // 순서: 사용자가 정한 순서(sessionOrder, PC·휴대폰 공유) → 거기 없는 터미널은 만든 순서로 뒤에
+  const { sessionOrder } = useSettings();
+  const rank = new Map(sessionOrder.map((id, i) => [id, i]));
+  const ordered = (sessions || [])
+    .map((s, i) => ({ s, k: rank.has(s.id) ? rank.get(s.id) : 1e6 + i }))
+    .sort((a, b) => a.k - b.k).map((x) => x.s);
+  const [drop, setDrop] = useState(null); // 놓을 자리 표시 { id, after }
+  const [dragId, setDragId] = useState(null);
+  const moveTo = (id, targetId, after) => {
+    setDrop(null); setDragId(null);
+    const next = reorder(ordered.map((s) => s.id), id, targetId, after);
+    if (next) updateSettings({ sessionOrder: next });
+  };
+  const onDropHint = (d, drag) => {
+    if (drag !== undefined) setDragId(drag);
+    setDrop((cur) => (cur?.id === d?.id && cur?.after === d?.after ? cur : d));
+  };
+  // 휴대폰: 꾹 누른 채 움직이는 손가락 아래 항목을 찾는다
+  const touchDropRef = useRef(null);
+  const onTouchDrag = useRef(null);
+  onTouchDrag.current = (kind, id, x, y) => {
+    if (kind === 'move') {
+      setDragId(id);
+      const el = document.elementFromPoint(x, y)?.closest?.('.list .item');
+      const d = el ? dropAt(el, y) : null;
+      touchDropRef.current = d;
+      onDropHint(d);
+    } else {
+      const d = touchDropRef.current;
+      touchDropRef.current = null;
+      if (kind === 'end' && d) moveTo(id, d.id, d.after); else { setDrop(null); setDragId(null); }
+    }
+  };
+  const touchDrag = useRef((...a) => onTouchDrag.current(...a)).current;
+
+  const list = ordered
     .map((s) => ({ ...s, lastActivity: Math.max(s.lastActivity, activity[s.id] || 0) }))
-    .filter((s) => !q || `${s.name} ${s.title} ${s.cwd}`.toLowerCase().includes(q.toLowerCase()))
-    .sort((a, b) => b.lastActivity - a.lastActivity);
+    // 순서는 만든 순서(서버 createdAt) 그대로. 활동 순으로 바꾸면 여러 터미널이 동시에 돌 때 자리가 바뀌어 잘못 누르게 된다
+    .filter((s) => !q || `${s.name} ${s.title} ${s.cwd}`.toLowerCase().includes(q.toLowerCase()));
 
   return (
     <aside className="sidebar">
@@ -136,7 +224,9 @@ export default function Sidebar({ sessions, activity, online, activeId, openIds,
             key={s.id} s={s} now={now} dragMime={dragMime}
             active={s.id === activeId} open={openIds.includes(s.id)}
             busy={now - s.lastActivity < 3000}
+            drop={drop && drop.id !== dragId ? drop : null} dragging={s.id === dragId}
             onOpen={onOpen} onRename={onRename} onKill={onKill}
+            onDropHint={onDropHint} onDropOn={moveTo} onTouchDrag={touchDrag}
           />
         ))}
       </ul>

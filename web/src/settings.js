@@ -34,6 +34,7 @@ export const DEFAULTS = {
   termOpacity: 100,
   bgScope: 'terminal',
   commands: [], // 명령 팔레트에 등록한 명령 [{ name, cmd, run }] (run = 바로 실행, 아니면 입력만)
+  sessionOrder: [], // 사이드 패널 터미널 순서(세션 id). 없는 터미널은 만든 순서로 뒤에 붙는다
 };
 
 // 터치 기기(휴대폰·태블릿)는 PC 와 다른 글꼴 크기를 쓴다(좁은 화면에서 칸 수 확보)
@@ -169,7 +170,7 @@ async function flush() {
   notify();
 }
 // 배경 이미지·등록한 명령은 지우지 않는다(bgVersion 은 서버가 관리)
-export const resetSettings = () => { const { bgVersion, commands, ...rest } = DEFAULTS; updateSettings(rest); };
+export const resetSettings = () => { const { bgVersion, commands, sessionOrder, ...rest } = DEFAULTS; updateSettings(rest); };
 
 // 서버가 돌려준 설정을 받아들인다(아직 안 보낸 변경은 유지)
 function adopt(saved) {
