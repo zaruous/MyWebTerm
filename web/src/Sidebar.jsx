@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 function ago(t, now) {
   const s = Math.max(0, Math.round((now - t) / 1000));
@@ -14,29 +15,58 @@ function shortPath(p) {
   return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : p;
 }
 
+// 터치 기기: 꾹 누르면 브라우저가 끌기(draggable)를 시작해 터치가 취소되므로 끌기를 쓰지 않는다(도킹 끌기는 PC 용)
+const coarse = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+
 function Item({ s, active, open, busy, now, dragMime, onOpen, onRename, onKill }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(s.name);
 
   useEffect(() => { if (!editing) setName(s.name); }, [s.name, editing]);
 
+  // 휴대폰: 꾹 누르면(500ms) 이름 바꾸기. 손을 뗄 때 편집을 시작해야(사용자 동작 안) 입력칸 초점과 함께 키보드가 뜬다
+  const press = useRef({ timer: 0, x: 0, y: 0, ready: false });
+  const cancelPress = () => { clearTimeout(press.current.timer); press.current.timer = 0; };
+  useEffect(() => cancelPress, []);
+  const onTouchStart = (e) => {
+    if (editing || e.touches.length !== 1 || e.target.closest('button')) return;
+    const t = e.touches[0];
+    press.current = { x: t.clientX, y: t.clientY, ready: false, timer: setTimeout(() => {
+      press.current.ready = true;
+      navigator.vibrate?.(15);
+    }, 500) };
+  };
+  const onTouchMove = (e) => {
+    const t = e.touches[0], p = press.current;
+    if (t && Math.hypot(t.clientX - p.x, t.clientY - p.y) > 8) { cancelPress(); p.ready = false; }
+  };
+  const onTouchEnd = (e) => {
+    cancelPress();
+    if (!press.current.ready) return;
+    press.current.ready = false;
+    e.preventDefault(); // 뒤따르는 클릭(터미널 열기)을 막는다
+    flushSync(() => setEditing(true));
+  };
   const commit = () => { setEditing(false); if (name.trim() && name !== s.name) onRename(s.id, name.trim()); };
   const state = s.exited ? 'exited' : busy ? 'busy' : 'idle';
 
   return (
     <li
       className={`item ${active ? 'active' : ''} ${open ? 'open' : ''}`}
-      draggable={!editing}
+      draggable={!editing && !coarse}
       onDragStart={(e) => { e.dataTransfer.setData(dragMime, s.id); e.dataTransfer.effectAllowed = 'copyMove'; }}
       onClick={() => !editing && onOpen(s.id)}
       onDoubleClick={(e) => { e.stopPropagation(); setEditing(true); }}
-      title="클릭: 열기 · 더블클릭: 이름 변경 · 끌어서 원하는 위치에 도킹"
+      onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={cancelPress}
+      onContextMenu={(e) => { if (press.current.timer || press.current.ready) e.preventDefault(); }}
+      title="클릭: 열기 · 더블클릭(휴대폰은 꾹 누르기): 이름 변경 · 끌어서 원하는 위치에 도킹"
     >
       <span className={`dot ${state}`} />
       <div className="item-body">
         {editing ? (
           <input
             className="rename" autoFocus value={name} maxLength={80}
+            onFocus={(e) => e.target.select()}
             onChange={(e) => setName(e.target.value)}
             onClick={(e) => e.stopPropagation()}
             onBlur={commit}

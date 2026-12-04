@@ -123,6 +123,8 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
   const fitRef = useRef(null);
   const [paste, setPaste] = useState(null); // 확인 대기 중인 붙여넣기 텍스트
   const [toast, setToast] = useState(''); // 잠깐 보이는 안내(복사했습니다 등)
+  const [selBar, setSelBar] = useState(false); // 터치로 고른 글이 있으면 복사 막대를 보인다
+  const showToastRef = useRef(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchApiRef = useRef(null);
   // 화면 키 막대용: 입력 전송 함수 / 터미널 / 고정 수식키(Ctrl, Alt)
@@ -348,6 +350,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     // 복사: 선택한 상태에서 Enter(또는 Ctrl+Shift+C). Ctrl+C 는 셸의 중단(^C)으로 그대로 둔다.
     let toastTimer = null;
     const showToast = (msg) => { setToast(msg); clearTimeout(toastTimer); toastTimer = setTimeout(() => setToast(''), 1500); };
+    showToastRef.current = showToast;
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown' || !term.hasSelection()) return true;
       const enter = e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
@@ -375,7 +378,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     hostRef.current.addEventListener('wheel', onWheel, { passive: false, capture: true });
     // 터치 스크롤: xterm 은 손가락 끌기를 스크롤로 바꿔 주지 않으므로 줄 단위 휠 이벤트로 바꿔 넘긴다.
     // (휠 경로를 그대로 타므로 이전 내용 불러오기·전체 화면 앱·마우스 모드도 같게 동작). 손을 떼면 관성으로 조금 더 간다.
-    const touch = { id: null, y: 0, acc: 0, moving: false, v: 0, t: 0, target: null, raf: 0 };
+    const touch = { id: null, x: 0, y: 0, acc: 0, moving: false, v: 0, t: 0, target: null, raf: 0 };
     const cellH = () => {
       const s = term.element?.querySelector('.xterm-screen');
       return (s && term.rows && s.clientHeight / term.rows) || 16;
@@ -401,12 +404,78 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     // 두 손가락 핀치: 터치 기기 글꼴 크기(fontSizeMobile)를 바꾼다 → 칸 수가 다시 맞춰진다. 브라우저 확대 대신.
     const pinch = { d0: 0, size0: 0 };
     const pinchDist = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    // 길게 눌러 글 고르기: 움직이지 않고 450ms 누르면 그 자리 단어를 고르고, 손을 떼지 않고 끌면 범위를 넓힌다.
+    // 위·아래 끝으로 끌면 스크롤하며 계속 고른다. 손을 떼면 복사 막대가 뜬다. 마우스 모드 앱(vim 등)에서도 동작한다.
+    const sel = { on: false, timer: 0, a0: 0, a1: 0, last: null, edgeTimer: 0, hadSel: false };
+    const cellAt = (cx, cy, clamp) => {
+      const screen = term.element?.querySelector('.xterm-screen');
+      if (!screen) return null;
+      const r = screen.getBoundingClientRect();
+      let col = Math.floor((cx - r.left) / (r.width / term.cols));
+      let row = Math.floor((cy - r.top) / (r.height / term.rows));
+      if (!clamp && (col < 0 || col >= term.cols || row < 0 || row >= term.rows)) return null;
+      col = Math.max(0, Math.min(term.cols - 1, col)); row = Math.max(0, Math.min(term.rows - 1, row));
+      return (term.buffer.active.viewportY + row) * term.cols + col; // 버퍼 전체에서의 칸 번호
+    };
+    const selectRange = (a, b) => {
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      term.select(lo % term.cols, Math.floor(lo / term.cols), hi - lo + 1);
+    };
+    // 누른 칸의 단어(공백이 아닌 글자 묶음) 범위. 빈 칸이면 그 칸만
+    const wordAt = (idx) => {
+      const y = Math.floor(idx / term.cols), x = idx % term.cols;
+      const line = term.buffer.active.getLine(y);
+      const ch = (i) => line?.getCell(i)?.getChars() || ' ';
+      if (!line || !ch(x).trim()) return [idx, idx];
+      let s0 = x, e0 = x;
+      while (s0 > 0 && (ch(s0 - 1).trim() || line.getCell(s0 - 1)?.getWidth() === 0)) s0--;
+      while (e0 < term.cols - 1 && (ch(e0 + 1).trim() || line.getCell(e0 + 1)?.getWidth() === 0)) e0++;
+      return [y * term.cols + s0, y * term.cols + e0];
+    };
+    const extendTo = (cx, cy) => {
+      const i = cellAt(cx, cy, true);
+      if (i == null) return;
+      if (i < sel.a0) selectRange(i, sel.a1); else selectRange(sel.a0, Math.max(sel.a1, i));
+    };
+    // 손가락이 화면 위·아래 끝에 있으면 한 줄씩 스크롤하며 범위를 넓힌다
+    const edgeScroll = () => {
+      const p = sel.last, screen = term.element?.querySelector('.xterm-screen');
+      if (!sel.on || !p || !screen) return;
+      const r = screen.getBoundingClientRect(), h = cellH();
+      const d = p.y < r.top + h ? -1 : p.y > r.bottom - h ? 1 : 0;
+      if (d) { term.scrollLines(d); extendTo(p.x, p.y); }
+    };
+    const startSelect = () => {
+      sel.timer = 0;
+      const i = cellAt(touch.x, touch.y, false);
+      if (i == null || touch.id == null) return;
+      sel.on = true;
+      [sel.a0, sel.a1] = wordAt(i);
+      selectRange(sel.a0, sel.a1);
+      sel.last = { x: touch.x, y: touch.y };
+      sel.edgeTimer = setInterval(edgeScroll, 80);
+      navigator.vibrate?.(15);
+    };
+    const endSelect = () => {
+      clearTimeout(sel.timer); sel.timer = 0;
+      clearInterval(sel.edgeTimer); sel.edgeTimer = 0;
+      const was = sel.on;
+      sel.on = false;
+      if (was && term.hasSelection()) setSelBar(true);
+      return was;
+    };
+    // 길게 누르면 뜨는 브라우저 메뉴(붙여넣기 등)는 고르는 중에는 막는다
+    const onContextMenu = (e) => { if (sel.on || term.hasSelection()) { e.preventDefault(); e.stopPropagation(); } };
+    const selSub = term.onSelectionChange(() => { if (!term.hasSelection()) setSelBar(false); });
     const onTouchStart = (e) => {
       stopFling();
+      endSelect();
       if (e.touches.length === 2) { pinch.d0 = pinchDist(e); pinch.size0 = fontSizeOf(getSettings()); }
       if (e.touches.length !== 1) { touch.id = null; return; }
       const p = e.touches[0];
-      Object.assign(touch, { id: p.identifier, y: p.clientY, acc: 0, moving: false, v: 0, t: e.timeStamp, target: e.target });
+      Object.assign(touch, { id: p.identifier, x: p.clientX, y: p.clientY, acc: 0, moving: false, v: 0, t: e.timeStamp, target: e.target });
+      sel.hadSel = term.hasSelection();
+      if (e.target.closest?.('.xterm-screen')) sel.timer = setTimeout(startSelect, 450);
     };
     const onTouchMove = (e) => {
       if (e.touches.length === 2 && pinch.d0 > 0) {
@@ -418,9 +487,18 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
         return;
       }
       const p = [...e.changedTouches].find((x) => x.identifier === touch.id);
-      if (!p || e.touches.length !== 1) return;
+      if (!p || e.touches.length !== 1) { endSelect(); return; }
+      if (sel.on) {
+        e.preventDefault();
+        e.stopPropagation();
+        sel.last = { x: p.clientX, y: p.clientY };
+        extendTo(p.clientX, p.clientY);
+        return;
+      }
       const dy = p.clientY - touch.y;
-      if (!touch.moving && Math.abs(dy) < 8) return; // 탭(키보드 열기)과 구분
+      if (!touch.moving && Math.abs(dy) < 8 && Math.abs(p.clientX - touch.x) < 8) return; // 탭(키보드 열기)과 구분
+      clearTimeout(sel.timer); sel.timer = 0; // 움직였으면 길게 누르기가 아니라 스크롤
+      if (!touch.moving && Math.abs(dy) < 8) return;
       touch.moving = true;
       e.preventDefault();
       e.stopPropagation();
@@ -465,6 +543,8 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       if (![...e.changedTouches].some((x) => x.identifier === touch.id)) return;
       const wasMoving = touch.moving;
       touch.id = null; touch.moving = false;
+      if (endSelect()) { e.preventDefault(); return; } // 고르기를 마침: 키보드를 열지 않고 복사 막대를 띄운다
+      if (!wasMoving && sel.hadSel) { term.clearSelection(); return; } // 고른 글이 있을 때 탭하면 선택만 푼다
       if (!wasMoving && e.changedTouches.length === 1) tapMoveCursor(e.changedTouches[0]);
       if (!wasMoving || Math.abs(touch.v) < 0.3 || e.timeStamp - touch.t > 100) return;
       let v = touch.v, last = performance.now();
@@ -480,6 +560,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     hostRef.current.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
     hostRef.current.addEventListener('touchend', onTouchEnd, { capture: true });
     hostRef.current.addEventListener('touchcancel', onTouchEnd, { capture: true });
+    hostRef.current.addEventListener('contextmenu', onContextMenu, { capture: true });
     // 여러 줄 붙여넣기 확인: xterm 의 paste 처리보다 먼저(캡처 단계) 가로챈다
     const onPaste = (e) => {
       if (!getSettings().pasteConfirm) return;
@@ -556,6 +637,9 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       el?.removeEventListener('touchmove', onTouchMove, { capture: true });
       el?.removeEventListener('touchend', onTouchEnd, { capture: true });
       el?.removeEventListener('touchcancel', onTouchEnd, { capture: true });
+      el?.removeEventListener('contextmenu', onContextMenu, { capture: true });
+      endSelect();
+      selSub.dispose();
       el?.removeEventListener('paste', onPaste, { capture: true });
       el?.removeEventListener('keydown', onKeyDown229, { capture: true });
       el?.removeEventListener('compositionstart', onCompStart, { capture: true });
@@ -627,6 +711,15 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     sendRef.current?.({ t: 'in', d: applyMods(d) });
     onFocusRef.current?.();
   };
+  const copySelection = () => {
+    const term = termRef.current;
+    if (!term?.hasSelection()) return;
+    const text = term.getSelection().replace(/(\s*\r?\n)+\s*$/, ''); // 화면 아래 빈 줄은 빼고
+    term.clearSelection();
+    copyText(text).then(() => showToastRef.current?.('복사했습니다'), () => showToastRef.current?.('복사하지 못했습니다'));
+  };
+  const selectAll = () => termRef.current?.selectAll();
+  const clearSel = () => termRef.current?.clearSelection();
   const onMod = (k) => { modsRef.current = { ...modsRef.current, [k]: !modsRef.current[k] }; setMods(modsRef.current); };
 
   return (
@@ -641,6 +734,13 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       {exited && status === 'open' && <div className="term-pill muted bottom">프로세스 종료됨</div>}
       {searchOpen && searchApiRef.current && (
         <SearchBar api={searchApiRef.current} onClose={() => { searchApiRef.current?.clear(); setSearchOpen(false); termRef.current?.focus(); }} />
+      )}
+      {selBar && (
+        <div className="sel-bar" onPointerDown={(e) => e.preventDefault()}>
+          <button type="button" className="btn primary" onClick={copySelection}>복사</button>
+          <button type="button" className="btn" onClick={selectAll}>전체 선택</button>
+          <button type="button" className="btn" onClick={clearSel}>취소</button>
+        </div>
       )}
       {paste != null && <PasteConfirm text={paste} onOk={() => finishPaste(true)} onCancel={() => finishPaste(false)} />}
       {showKeys && <KeyBar mods={mods} onKey={onKey} onMod={onMod} onPalette={openPalette} />}

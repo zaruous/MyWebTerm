@@ -319,13 +319,17 @@ export default function App() {
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
+    // --vvt: 키보드가 올라오며 보이는 영역이 아래로 밀린 만큼(offsetTop). 대화상자 배경을 보이는 영역에 붙인다
     const apply = () => {
-      document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+      const root = document.documentElement.style;
+      root.setProperty('--vvh', `${Math.round(vv.height)}px`);
       if (window.scrollY) window.scrollTo(0, 0);
+      root.setProperty('--vvt', `${Math.max(0, Math.round(vv.offsetTop))}px`);
     };
     apply();
     vv.addEventListener('resize', apply);
-    return () => vv.removeEventListener('resize', apply);
+    vv.addEventListener('scroll', apply);
+    return () => { vv.removeEventListener('resize', apply); vv.removeEventListener('scroll', apply); };
   }, []);
 
   // 저장된 레이아웃 복원: 세션 목록을 받은 뒤 1회
