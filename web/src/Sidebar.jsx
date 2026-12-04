@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useSettings, updateSettings } from './settings.js';
+import { useSettings, updateSettings, orderSessions } from './settings.js';
 
 function ago(t, now) {
   const s = Math.max(0, Math.round((now - t) / 1000));
@@ -149,10 +149,7 @@ export default function Sidebar({ sessions, activity, online, activeId, openIds,
 
   // 순서: 사용자가 정한 순서(sessionOrder, PC·휴대폰 공유) → 거기 없는 터미널은 만든 순서로 뒤에
   const { sessionOrder } = useSettings();
-  const rank = new Map(sessionOrder.map((id, i) => [id, i]));
-  const ordered = (sessions || [])
-    .map((s, i) => ({ s, k: rank.has(s.id) ? rank.get(s.id) : 1e6 + i }))
-    .sort((a, b) => a.k - b.k).map((x) => x.s);
+  const ordered = orderSessions(sessions, sessionOrder);
   const [drop, setDrop] = useState(null); // 놓을 자리 표시 { id, after }
   const [dragId, setDragId] = useState(null);
   const moveTo = (id, targetId, after) => {

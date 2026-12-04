@@ -19,6 +19,7 @@ export const DEFAULTS = {
   pageLines: 1000,
   keybar: 'auto',
   pasteConfirm: true,
+  swipeSwitch: true,
   defaultCwd: '',
   newTerminalWhere: 'tab',
   maxTerminals: 10,
@@ -36,6 +37,14 @@ export const DEFAULTS = {
   commands: [], // 명령 팔레트에 등록한 명령 [{ name, cmd, run }] (run = 바로 실행, 아니면 입력만)
   sessionOrder: [], // 사이드 패널 터미널 순서(세션 id). 없는 터미널은 만든 순서로 뒤에 붙는다
 };
+
+// 사이드 패널 순서: 사용자가 정한 순서(sessionOrder, PC·휴대폰 공유) → 거기 없는 터미널은 만든 순서로 뒤에
+export function orderSessions(sessions, sessionOrder) {
+  const rank = new Map(sessionOrder.map((id, i) => [id, i]));
+  return (sessions || [])
+    .map((s, i) => ({ s, k: rank.has(s.id) ? rank.get(s.id) : 1e6 + i }))
+    .sort((a, b) => a.k - b.k).map((x) => x.s);
+}
 
 // 터치 기기(휴대폰·태블릿)는 PC 와 다른 글꼴 크기를 쓴다(좁은 화면에서 칸 수 확보)
 export const isTouch = window.matchMedia?.('(pointer: coarse)').matches ?? false;

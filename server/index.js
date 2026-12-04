@@ -46,8 +46,10 @@ const manager = new SessionManager({ scrollback: SCROLLBACK, maxSessions: MAX_SE
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
-  '.woff2': 'font/woff2', '.map': 'application/json',
+  '.woff2': 'font/woff2', '.map': 'application/json', '.webmanifest': 'application/manifest+json',
 };
+// 로그인 없이 받을 수 있는 정적 파일: 홈 화면 앱 manifest·아이콘(브라우저가 쿠키 없이 받아 가는 경우가 있다). 민감한 내용 없음
+const PUBLIC_FILES = /^\/(manifest\.webmanifest|icons\/[a-z0-9-]+\.png)$/;
 
 function json(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...commonHeaders() });
@@ -64,7 +66,7 @@ async function readBody(req) {
 // ---- 정적 파일 압축 ----
 // 텍스트 파일은 Accept-Encoding 에 따라 br/gzip 으로 보낸다. 압축 결과는 (경로, 크기, 수정 시각) 기준으로 메모리에 캐시한다.
 // 압축은 zlib 스레드 풀에서 비동기로 하므로 이벤트 루프를 막지 않는다(JS 번들 1MB: br q9 ≈ 50ms, 약 235KB).
-const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.svg', '.json', '.map']);
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.svg', '.json', '.map', '.webmanifest']);
 const brotli = promisify(zlib.brotliCompress);
 const gzip = promisify(zlib.gzip);
 const zcache = new Map(); // file → { mtimeMs, size, br?: Promise<Buffer>, gzip?: Promise<Buffer> }
@@ -95,10 +97,12 @@ function pickEncoding(req, ext) {
 
 const statOrNull = (f) => fs.promises.stat(f).catch(() => null);
 
-async function serveStatic(req, res, pathname) {
+// exact: 없는 파일이면 index.html 로 돌리지 않고 404 (로그인 없이 여는 PUBLIC_FILES 용)
+async function serveStatic(req, res, pathname, exact = false) {
   let file = path.normalize(path.join(DIST, decodeURIComponent(pathname)));
   if (file !== DIST && !file.startsWith(DIST + path.sep)) return json(res, 403, { error: 'forbidden' }); // dist2/ 같은 형제 경로 차단
   let st = await statOrNull(file);
+  if (exact && (!st || st.isDirectory())) return json(res, 404, { error: 'not found' });
   if (!st || st.isDirectory()) { file = path.join(DIST, 'index.html'); st = await statOrNull(file); }
   if (!st) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -187,6 +191,7 @@ const server = http.createServer(async (req, res) => {
     const pathname = stripBase(url.pathname);
     if (pathname === '/healthz') return json(res, 200, { ok: true });
     if (await handleAuthRoute(req, res, pathname)) return; // login, auth/*, api/me
+    if ((req.method === 'GET' || req.method === 'HEAD') && PUBLIC_FILES.test(pathname)) return await serveStatic(req, res, pathname, true);
     const user = await authenticate(req, res);
     if (!user) return; // authenticate가 응답(리다이렉트/401)을 처리
     if (pathname === '/api/dirs') {
@@ -267,6 +272,7 @@ function attachTerminal(ws, session) {
   });
   function handleTermMessage(m) {
     if (m.t === 'in' && typeof m.d === 'string') session.write(m.d);
+    else if (m.t === 'ping') sendTerm(ws, { t: 'pong' }); // 휴대폰이 앱으로 돌아왔을 때 연결이 살아 있는지 확인
     else if (m.t === 'resize') session.setWant(client, m.cols, m.rows);
     else if (m.t === 'claim') { client.active = Date.now(); session.claimSize(client); }
     else if (m.t === 'find' && typeof m.q === 'string' && m.q && m.q.length <= 200) {
@@ -298,6 +304,11 @@ function attachEvents(ws, owner) {
   const onChange = (ev) => { if (ev.owner !== owner) return; const { owner: _o, ...msg } = ev; send(ws, msg); };
   manager.on('change', onChange);
   ws.on('close', () => manager.off('change', onChange));
+  // 살아 있는지 확인(휴대폰이 앱으로 돌아왔을 때). 다른 메시지는 받지 않는다.
+  ws.on('message', (raw) => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m?.t === 'ping') send(ws, { type: 'pong' });
+  });
 }
 
 server.on('upgrade', async (req, socket, head) => {

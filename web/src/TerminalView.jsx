@@ -4,8 +4,10 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { wsUrl } from './api.js';
-import KeyBar, { useKeybar, ctrlChar } from './KeyBar.jsx';
+import KeyBar, { useKeybar, ctrlChar, QuickBar } from './KeyBar.jsx';
+import { addRecent, commandAtCursor } from './recent.js';
 import { openPalette } from './CommandPalette.jsx';
+import { onWake, PROBE_MS } from './wake.js';
 import { getSettings, useSettings, settingsReady, updateSettings, fontFamilyOf, fontSizeOf, themeOf, bgActive, withAlpha, fontMobileRange } from './settings.js';
 
 // 처음 붙을 때 가져오는 스크롤백 줄 수(initialLines), 위로 스크롤 시 추가로 가져오는 줄 수(pageLines)는 설정값을 쓴다.
@@ -111,13 +113,23 @@ async function copyText(text) {
   if (!ok) throw new Error('copy failed');
 }
 
-export default function TerminalView({ sessionId, exited, onFocus }) {
+// 좌우로 밀어 터미널 바꾸기: 손가락을 이만큼(px, 화면 너비의 22% 와 비교해 작은 쪽) 밀고 떼면 넘어간다
+const SWIPE_MIN = 70, SWIPE_MAX = 140;
+
+/**
+ * swipe: { target(fromId, dir) → 세션|null, open(id) }  좌우로 밀어 이전(dir -1)·다음(+1) 터미널로 (App 이 준다)
+ */
+export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
   const hostRef = useRef(null);
   const [status, setStatus] = useState('connecting'); // connecting | open | closed | gone
   const [loading, setLoading] = useState(false);
   const [atTop, setAtTop] = useState(false); // 최상단 도달 + 더 없음
   const onFocusRef = useRef(onFocus);
   onFocusRef.current = onFocus;
+  const swipeRef = useRef(swipe);
+  swipeRef.current = swipe;
+  const [quickOpen, setQuickOpen] = useState(false); // 빠른 명령 막대
+  const [swipeHint, setSwipeHint] = useState(null); // 밀고 있는 동안 보이는 안내 { text, armed }
   const showKeys = useKeybar();
   const st = useSettings();
   const fitRef = useRef(null);
@@ -200,8 +212,9 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
     };
     const onMessage = (ev) => {
-      const m = JSON.parse(ev.data);
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
       if (m.t === 'out') term.write(m.d);
+      else if (m.t === 'pong') { clearTimeout(probeTimer); probeTimer = null; }
       else if (m.t === 'found') { findWait.get(m.seq)?.(m); findWait.delete(m.seq); }
       else if (m.t === 'size') { mine = m.mine; applySize(m.cols, m.rows); }
       else if (m.t === 'snap') {
@@ -238,11 +251,25 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       }
     };
 
+    // 연결이 끊겼을 때 기다리던 요청(snapshot·검색)을 정리한다
+    const dropPending = () => {
+      pendingSeq = 0;
+      { const after = pendingAfter; pendingAfter = null; after?.(null); }
+      for (const f of findWait.values()) f(null);
+      findWait.clear();
+      setLoading(false);
+    };
+    let gone = false; // 세션이 지워짐(4000): 다시 연결하지 않는다
+    let probeTimer = null, connectTimer = null;
     const connect = () => {
       if (disposed) return;
       setStatus('connecting');
-      ws = new WebSocket(wsUrl(`ws/term?id=${encodeURIComponent(sessionId)}`));
+      const sock = ws = new WebSocket(wsUrl(`ws/term?id=${encodeURIComponent(sessionId)}`));
+      // 연결 시도가 응답 없이 걸려 있으면(휴대폰 네트워크 전환 직후 등) 버리고 다시
+      clearTimeout(connectTimer);
+      connectTimer = setTimeout(() => { if (ws === sock && sock.readyState === 0) reconnectNow(); }, 8000);
       ws.onopen = () => {
+        clearTimeout(connectTimer);
         retry = 0;
         mine = false;
         lastSize = '';
@@ -253,18 +280,36 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       };
       ws.onmessage = onMessage;
       ws.onclose = (e) => {
-        if (disposed) return;
-        pendingSeq = 0;
-        { const after = pendingAfter; pendingAfter = null; after?.(null); }
-        for (const f of findWait.values()) f(null);
-        findWait.clear();
-        setLoading(false);
-        if (e.code === 4000) { setStatus('gone'); return; }
+        if (disposed || ws !== sock) return;
+        clearTimeout(connectTimer); clearTimeout(probeTimer); probeTimer = null;
+        dropPending();
+        if (e.code === 4000) { gone = true; setStatus('gone'); return; }
         setStatus('closed');
         retryTimer = setTimeout(connect, Math.min(10000, 500 * 2 ** retry++));
       };
       ws.onerror = () => {};
     };
+    // 지금 연결을 버리고 대기 없이 새로 연결한다(죽은 연결은 close 가 한참 뒤에 오므로 기다리지 않는다)
+    const reconnectNow = () => {
+      if (disposed || gone) return;
+      clearTimeout(retryTimer); clearTimeout(probeTimer); clearTimeout(connectTimer); probeTimer = null;
+      const old = ws;
+      ws = null;
+      if (old) { old.onopen = old.onmessage = old.onclose = null; try { old.close(); } catch {} }
+      dropPending();
+      retry = 0;
+      connect();
+    };
+    // 앱으로 돌아왔거나 네트워크가 다시 잡혔을 때: 끊겨 있으면 바로 다시 연결하고,
+    // 열려 있다고 나오면 ping 으로 확인해 답이 없으면(백그라운드 동안 끊긴 연결) 새로 연결한다.
+    const offWake = onWake(() => {
+      if (disposed || gone) return;
+      if (!ws || ws.readyState >= 2) { reconnectNow(); return; }
+      if (ws.readyState === 0) return; // 연결 중(connectTimer 가 지켜본다)
+      if (probeTimer) return;
+      send({ t: 'ping' });
+      probeTimer = setTimeout(() => { probeTimer = null; reconnectNow(); }, PROBE_MS);
+    });
 
     // ---- 스크롤백 검색 ----
     // 받아 둔 버퍼는 검색 애드온으로 찾고, 맨 위 결과에서 더 위로 가면 서버의 나머지 기록에서 찾아
@@ -362,7 +407,13 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       copyText(text).then(() => showToast('복사했습니다'), () => showToast('복사하지 못했습니다'));
       return false;
     });
-    const dataSub = term.onData((d) => send({ t: 'in', d: applyMods(d) }));
+    const dataSub = term.onData((d) => {
+      // Enter: 보내기 전에 커서 줄의 명령을 최근 명령으로 모은다(빠른 명령 막대)
+      if (d === '\r' && !modsRef.current.ctrl && !modsRef.current.alt) {
+        try { const c = commandAtCursor(term); if (c) addRecent(c); } catch {}
+      }
+      send({ t: 'in', d: applyMods(d) });
+    });
     const binSub = term.onBinary((d) => send({ t: 'in', d }));
     const scrollSub = term.onScroll((y) => {
       if (y === 0 && term.buffer.active.type === 'normal') {
@@ -378,7 +429,36 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     hostRef.current.addEventListener('wheel', onWheel, { passive: false, capture: true });
     // 터치 스크롤: xterm 은 손가락 끌기를 스크롤로 바꿔 주지 않으므로 줄 단위 휠 이벤트로 바꿔 넘긴다.
     // (휠 경로를 그대로 타므로 이전 내용 불러오기·전체 화면 앱·마우스 모드도 같게 동작). 손을 떼면 관성으로 조금 더 간다.
-    const touch = { id: null, x: 0, y: 0, acc: 0, moving: false, v: 0, t: 0, target: null, raf: 0 };
+    const touch = { id: null, x: 0, y: 0, x0: 0, y0: 0, acc: 0, moving: false, v: 0, t: 0, target: null, raf: 0 };
+    // 좌우 밀기(터미널 바꾸기). 세로 스크롤이 시작되기 전에 가로로 더 많이 움직이면 밀기로 본다.
+    const sw = { on: false, dx: 0, dir: 0, target: null, armed: false };
+    const swipeThreshold = () => Math.min(SWIPE_MAX, Math.max(SWIPE_MIN, (hostRef.current?.clientWidth || 360) * 0.22));
+    const swipeMove = (dx) => {
+      sw.dx = dx;
+      const dir = dx < 0 ? 1 : -1; // 왼쪽으로 밀면 다음, 오른쪽으로 밀면 이전
+      if (dir !== sw.dir) { sw.dir = dir; sw.target = swipeRef.current?.target(sessionId, dir) || null; }
+      const armed = !!sw.target && Math.abs(dx) >= swipeThreshold();
+      if (armed && !sw.armed) navigator.vibrate?.(10);
+      sw.armed = armed;
+      const el = hostRef.current;
+      if (el) { el.style.transition = 'none'; el.style.transform = `translateX(${Math.max(-48, Math.min(48, dx * 0.3))}px)`; }
+      const name = sw.target?.name;
+      setSwipeHint({
+        armed,
+        text: !sw.target ? (dir > 0 ? '마지막 터미널입니다' : '첫 터미널입니다') : dir > 0 ? `${name} ▶` : `◀ ${name}`,
+      });
+    };
+    const swipeEnd = (commit) => {
+      const go = commit && sw.armed && sw.target;
+      const el = hostRef.current;
+      if (el) { el.style.transition = 'transform .15s ease'; el.style.transform = ''; }
+      Object.assign(sw, { on: false, dx: 0, dir: 0, target: null, armed: false });
+      setSwipeHint(null);
+      if (!go) return;
+      // 키보드가 열려 있었으면 넘어간 터미널에도 입력 포커스를 준다(키보드가 닫히지 않게)
+      const typing = document.activeElement === term.textarea;
+      swipeRef.current?.open(go.id, typing);
+    };
     const cellH = () => {
       const s = term.element?.querySelector('.xterm-screen');
       return (s && term.rows && s.clientHeight / term.rows) || 16;
@@ -473,7 +553,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       if (e.touches.length === 2) { pinch.d0 = pinchDist(e); pinch.size0 = fontSizeOf(getSettings()); }
       if (e.touches.length !== 1) { touch.id = null; return; }
       const p = e.touches[0];
-      Object.assign(touch, { id: p.identifier, x: p.clientX, y: p.clientY, acc: 0, moving: false, v: 0, t: e.timeStamp, target: e.target });
+      Object.assign(touch, { id: p.identifier, x: p.clientX, y: p.clientY, x0: p.clientX, y0: p.clientY, acc: 0, moving: false, v: 0, t: e.timeStamp, target: e.target });
       sel.hadSel = term.hasSelection();
       if (e.target.closest?.('.xterm-screen')) sel.timer = setTimeout(startSelect, 450);
     };
@@ -487,7 +567,13 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
         return;
       }
       const p = [...e.changedTouches].find((x) => x.identifier === touch.id);
-      if (!p || e.touches.length !== 1) { endSelect(); return; }
+      if (!p || e.touches.length !== 1) { endSelect(); if (sw.on) swipeEnd(false); return; }
+      if (sw.on) {
+        e.preventDefault();
+        e.stopPropagation();
+        swipeMove(p.clientX - touch.x0);
+        return;
+      }
       if (sel.on) {
         e.preventDefault();
         e.stopPropagation();
@@ -498,6 +584,14 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       const dy = p.clientY - touch.y;
       if (!touch.moving && Math.abs(dy) < 8 && Math.abs(p.clientX - touch.x) < 8) return; // 탭(키보드 열기)과 구분
       clearTimeout(sel.timer); sel.timer = 0; // 움직였으면 길게 누르기가 아니라 스크롤
+      const dx0 = p.clientX - touch.x0, dy0 = p.clientY - touch.y0;
+      if (!touch.moving && swipeRef.current && getSettings().swipeSwitch && Math.abs(dx0) >= 12 && Math.abs(dx0) > 1.5 * Math.abs(dy0)) {
+        e.preventDefault();
+        e.stopPropagation();
+        sw.on = true;
+        swipeMove(dx0);
+        return;
+      }
       if (!touch.moving && Math.abs(dy) < 8) return;
       touch.moving = true;
       e.preventDefault();
@@ -543,6 +637,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       if (![...e.changedTouches].some((x) => x.identifier === touch.id)) return;
       const wasMoving = touch.moving;
       touch.id = null; touch.moving = false;
+      if (sw.on) { e.preventDefault(); swipeEnd(e.type === 'touchend'); return; }
       if (endSelect()) { e.preventDefault(); return; } // 고르기를 마침: 키보드를 열지 않고 복사 막대를 띄운다
       if (!wasMoving && sel.hadSel) { term.clearSelection(); return; } // 고른 글이 있을 때 탭하면 선택만 푼다
       if (!wasMoving && e.changedTouches.length === 1) tapMoveCursor(e.changedTouches[0]);
@@ -628,6 +723,9 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
     return () => {
       disposed = true;
       clearTimeout(retryTimer);
+      clearTimeout(probeTimer);
+      clearTimeout(connectTimer);
+      offWake();
       clearTimeout(fitTimer);
       ro.disconnect();
       el?.removeEventListener('wheel', onWheel, { capture: true });
@@ -639,6 +737,7 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
       el?.removeEventListener('touchcancel', onTouchEnd, { capture: true });
       el?.removeEventListener('contextmenu', onContextMenu, { capture: true });
       endSelect();
+      if (el) { el.style.transform = ''; el.style.transition = ''; }
       selSub.dispose();
       el?.removeEventListener('paste', onPaste, { capture: true });
       el?.removeEventListener('keydown', onKeyDown229, { capture: true });
@@ -720,13 +819,20 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
   };
   const selectAll = () => termRef.current?.selectAll();
   const clearSel = () => termRef.current?.clearSelection();
+  // 빠른 명령 고르기: 등록한 명령은 그 설정대로(바로 실행/입력만), 최근 명령은 입력만. 고르면 막대를 닫는다
+  const pickQuick = (cmd, run) => {
+    setQuickOpen(false);
+    terminals.get(sessionId)?.input(cmd, run);
+    onFocusRef.current?.();
+  };
   const onMod = (k) => { modsRef.current = { ...modsRef.current, [k]: !modsRef.current[k] }; setMods(modsRef.current); };
 
   return (
-    <div className={`term-wrap ${showKeys ? 'has-keys' : ''} ${st.theme === 'light' ? 'light' : ''} ${bgActive(st) ? 'bg-on' : ''}`} style={{ background: termTheme(st).background }}>
+    <div className={`term-wrap ${showKeys ? 'has-keys' : ''} ${showKeys && quickOpen ? 'has-quick' : ''} ${st.theme === 'light' ? 'light' : ''} ${bgActive(st) ? 'bg-on' : ''}`} style={{ background: termTheme(st).background }}>
       <div className="term-host" ref={hostRef} />
       {loading && <div className="term-pill">이전 내용 불러오는 중…</div>}
       {toast && <div className="term-pill">{toast}</div>}
+      {swipeHint && <div className={`term-pill swipe ${swipeHint.armed ? 'armed' : 'muted'}`}>{swipeHint.text}</div>}
       {!loading && atTop && <div className="term-pill muted">처음입니다</div>}
       {status === 'connecting' && <div className="term-pill">연결 중…</div>}
       {status === 'closed' && <div className="term-pill warn">연결 끊김 · 재연결 중…</div>}
@@ -743,7 +849,8 @@ export default function TerminalView({ sessionId, exited, onFocus }) {
         </div>
       )}
       {paste != null && <PasteConfirm text={paste} onOk={() => finishPaste(true)} onCancel={() => finishPaste(false)} />}
-      {showKeys && <KeyBar mods={mods} onKey={onKey} onMod={onMod} onPalette={openPalette} />}
+      {showKeys && quickOpen && <QuickBar onPick={pickQuick} onRegister={() => { setQuickOpen(false); openPalette({ edit: { name: '', cmd: '', run: true } }); }} />}
+      {showKeys && <KeyBar mods={mods} onKey={onKey} onMod={onMod} onPalette={openPalette} quickOpen={quickOpen} onQuick={() => setQuickOpen((v) => !v)} />}
     </div>
   );
 }

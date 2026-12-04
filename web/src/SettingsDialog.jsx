@@ -253,6 +253,9 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
             <Row label="모바일 키 바" hint={keybarOverridden() ? `이 기기에서 직접 ${keysOn ? '켬' : '끔'} — 설정을 고르면 설정을 따릅니다` : 'Esc·Tab·Ctrl·방향키 막대. 자동 = 터치 기기에서만'}>
               <Seg value={s.keybar} onChange={(v) => { clearKeybarOverride(); set({ keybar: v }); }} options={[['auto', '자동'], ['always', '항상'], ['hidden', '숨김']]} />
             </Row>
+            <Row label="밀어서 터미널 바꾸기" hint="터치 기기: 터미널 화면을 좌우로 밀면 목록 순서대로 이전·다음 터미널로">
+              <Toggle label="밀어서 터미널 바꾸기" checked={s.swipeSwitch} onChange={(v) => set({ swipeSwitch: v })} />
+            </Row>
             <Row label="여러 줄 붙여넣기 확인" hint="줄바꿈이 든 텍스트를 붙여넣으면 보내기 전에 묻습니다">
               <Toggle label="여러 줄 붙여넣기 확인" checked={s.pasteConfirm} onChange={(v) => set({ pasteConfirm: v })} />
             </Row>

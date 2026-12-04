@@ -6,11 +6,19 @@ import { askConfirm, ConfirmHost } from './ConfirmDialog.jsx';
 import Sidebar from './Sidebar.jsx';
 import NewSessionDialog from './NewSessionDialog.jsx';
 import SettingsDialog from './SettingsDialog.jsx';
-import { loadSettings, getSettings, useSettings, bgActive, bgUrl, themeOf, withAlpha } from './settings.js';
+import { loadSettings, getSettings, useSettings, bgActive, bgUrl, themeOf, withAlpha, orderSessions } from './settings.js';
 import { useKeybar, toggleKeybar } from './KeyBar.jsx';
 import { api, wsUrl, rememberCwd, checkAuth, logout } from './api.js';
+import { onWake, PROBE_MS } from './wake.js';
 
 const LAYOUT_KEY = 'webxterm.layout.v1';
+
+// 홈 화면 앱 설치(PWA): 브라우저가 설치할 수 있다고 알려 주면(beforeinstallprompt, 안드로이드 크롬·PC 크롬/엣지)
+// 이벤트를 잡아 두었다가 명령 팔레트의 '앱으로 설치'에서 띄운다. 이미 앱으로 열었으면 항목을 숨긴다.
+const install = { prompt: null };
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install.prompt = e; });
+window.addEventListener('appinstalled', () => { install.prompt = null; });
+const standalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
 const DRAG_MIME = 'application/x-webxterm-session';
 
 const dropDirection = { left: 'left', right: 'right', top: 'above', bottom: 'below', center: 'within' };
@@ -24,26 +32,46 @@ function useSessions() {
   useEffect(() => { checkAuth().then((d) => d && setMe(d)); loadSettings(); }, []);
 
   useEffect(() => {
-    let ws, timer, closed = false, retry = 0;
+    let ws, timer, probe, closed = false, retry = 0;
     const connect = () => {
-      ws = new WebSocket(wsUrl('ws/events'));
+      const sock = ws = new WebSocket(wsUrl('ws/events'));
       ws.onopen = () => { retry = 0; setOnline(true); };
       ws.onmessage = (ev) => {
-        const m = JSON.parse(ev.data);
-        if (m.type === 'list') setSessions(m.sessions);
+        let m; try { m = JSON.parse(ev.data); } catch { return; }
+        if (m.type === 'pong') { clearTimeout(probe); probe = null; }
+        else if (m.type === 'list') setSessions(m.sessions);
         else if (m.type === 'create') setSessions((l) => [...(l || []).filter((s) => s.id !== m.session.id), m.session]);
         else if (m.type === 'update') setSessions((l) => (l || []).map((s) => (s.id === m.session.id ? m.session : s)));
         else if (m.type === 'remove') setSessions((l) => (l || []).filter((s) => s.id !== m.id));
         else if (m.type === 'activity') setActivity((a) => ({ ...a, [m.id]: m.at }));
       };
       ws.onclose = () => {
+        if (ws !== sock) return;
+        clearTimeout(probe); probe = null;
         setOnline(false);
         if (!closed) checkAuth(); // 로그아웃/만료로 끊긴 경우 로그인 페이지로
         if (!closed) timer = setTimeout(connect, Math.min(10000, 500 * 2 ** retry++));
       };
     };
+    // 대기 없이 새로 연결(재연결 대기 중이거나 죽은 연결)
+    const reconnectNow = () => {
+      clearTimeout(timer); clearTimeout(probe); probe = null;
+      const old = ws;
+      ws = null;
+      if (old) { old.onopen = old.onmessage = old.onclose = null; try { old.close(); } catch {} }
+      retry = 0;
+      connect();
+    };
+    // 휴대폰: 앱으로 돌아오면 목록 연결도 바로 확인한다(TerminalView 와 같은 방식)
+    const offWake = onWake(() => {
+      if (closed) return;
+      if (!ws || ws.readyState >= 2) { reconnectNow(); return; }
+      if (ws.readyState !== 1 || probe) return;
+      try { ws.send(JSON.stringify({ t: 'ping' })); } catch {}
+      probe = setTimeout(() => { probe = null; checkAuth(); reconnectNow(); }, PROBE_MS);
+    });
     connect();
-    return () => { closed = true; clearTimeout(timer); ws?.close(); };
+    return () => { closed = true; offWake(); clearTimeout(timer); clearTimeout(probe); ws?.close(); };
   }, []);
 
   return { sessions, activity, online, me };
@@ -59,9 +87,19 @@ const quickNew = () => {
   return focusRef.current({ cwd: st.defaultCwd || undefined, direction: st.newTerminalWhere === 'split' ? 'right' : undefined });
 };
 
+// 좌우로 밀어 터미널 바꾸기: 사이드 패널 순서대로 이전·다음 터미널(App 이 open 을 채운다)
+const swipeHost = {
+  target: (fromId, dir) => {
+    const list = orderSessions(sessionsRef.current, getSettings().sessionOrder);
+    const i = list.findIndex((x) => x.id === fromId);
+    return i < 0 ? null : list[i + dir] || null;
+  },
+  open: () => {},
+};
+
 function TerminalPanel({ params, api: panelApi }) {
   const s = sessionsRef.current.find((x) => x.id === params.sessionId);
-  return <TerminalView sessionId={params.sessionId} exited={s?.exited} onFocus={() => panelApi.setActive()} />;
+  return <TerminalView sessionId={params.sessionId} exited={s?.exited} onFocus={() => panelApi.setActive()} swipe={swipeHost} />;
 }
 
 // 그룹에서 보이는 세션의 시작 폴더(새 탭/분할이 이어받는다)
@@ -215,7 +253,7 @@ export default function App() {
   const [picker, setPicker] = useState(null); // 새 터미널 대화상자: { where, cwd } | null
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  paletteHost.open = () => setPaletteOpen(true);
+  paletteHost.open = (opts) => setPaletteOpen(opts?.edit ? opts : true); // { edit } = 명령 등록 양식으로 열기
   const activeIdRef = useRef(null);
   activeIdRef.current = activeId;
   const keys = useKeybar();
@@ -267,6 +305,10 @@ export default function App() {
     openSession(s.id, where);
   }, [openSession]);
   focusRef.current = createSession;
+  swipeHost.open = (id, focus) => {
+    openSession(id);
+    if (focus) requestAnimationFrame(() => terminals.get(id)?.focus());
+  };
   pickRef.current = (where = {}) => setPicker({ where, cwd: where.group ? groupCwd(where.group) : undefined });
 
   // 단축키: Ctrl+Shift+P 명령 팔레트, Ctrl+Shift+F 활성 터미널에서 찾기 (터미널보다 먼저 가로챈다)
@@ -308,6 +350,13 @@ export default function App() {
       { id: 'keys', label: keys ? '화면 키 숨기기' : '화면 키 보이기', keywords: 'keybar keyboard', run: done(toggleKeybar) },
       { id: 'settings', label: '설정', keywords: 'settings preferences', run: done(() => setSettingsOpen(true)) },
     );
+    if (install.prompt && !standalone()) {
+      list.push({ id: 'install', label: '앱으로 설치 (홈 화면)', keywords: 'install pwa app home 설치', run: done(() => {
+        const p = install.prompt;
+        install.prompt = null; // 한 번만 띄울 수 있다
+        p.prompt().catch(() => {});
+      }) });
+    }
     for (const s of sessionsRef.current) {
       if (s.id === activeId) continue;
       list.push({ id: `open-${s.id}`, label: `터미널로 이동: ${s.name}`, hint: s.cwd, keywords: 'open switch terminal', run: done(() => openSession(s.id)) });
@@ -427,7 +476,7 @@ export default function App() {
         />
       )}
       {paletteOpen && (
-        <CommandPalette actions={paletteActions()} terminal={terminals.get(activeId) || null} onClose={() => setPaletteOpen(false)} />
+        <CommandPalette actions={paletteActions()} terminal={terminals.get(activeId) || null} onClose={() => setPaletteOpen(false)} initialEdit={paletteOpen.edit} />
       )}
       <ConfirmHost />
     </div>

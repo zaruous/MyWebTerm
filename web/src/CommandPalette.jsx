@@ -9,7 +9,7 @@ import { askConfirm } from './ConfirmDialog.jsx';
 
 // 어디서든(키 막대·탭 바) 팔레트 열기. App 이 등록한다.
 export const paletteHost = { open: null };
-export const openPalette = () => paletteHost.open?.();
+export const openPalette = (opts) => paletteHost.open?.(opts);
 
 const norm = (s) => s.toLowerCase();
 const match = (item, words) => {

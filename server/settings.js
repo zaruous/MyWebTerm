@@ -63,6 +63,7 @@ export const SCHEMA = {
   pageLines: int(200, 5000, 1000),
   keybar: oneOf(['auto', 'always', 'hidden'], 'auto'),
   pasteConfirm: bool(true),
+  swipeSwitch: bool(true), // 터치 기기: 터미널을 좌우로 밀어 이전·다음 터미널로
   defaultCwd: str(1024, ''),
   newTerminalWhere: oneOf(['tab', 'split'], 'tab'),
   maxTerminals: int(1, 30, 10), // 동시에 열어 둘 수 있는 터미널 수(서버 상한 WEBXTERM_MAX_SESSIONS 안에서)

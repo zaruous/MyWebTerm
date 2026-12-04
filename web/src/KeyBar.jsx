@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { getSettings, subscribeSettings } from './settings.js';
+import { getSettings, subscribeSettings, useSettings } from './settings.js';
+import { getRecent, subscribeRecent, clearRecent } from './recent.js';
 
 // 화면 키 막대 표시 여부
 // - 기본값: 설정(keybar) 자동(터치 기기 pointer: coarse 에서 켬) / 항상 / 숨김
@@ -72,7 +73,7 @@ const KEYS = [
  * mods: { ctrl, alt } (한 번 누르면 다음 입력 한 번에만 적용되는 고정 수식키)
  * onKey(seqFn|string), onMod('ctrl'|'alt')
  */
-export default function KeyBar({ mods, onKey, onMod, onPalette }) {
+export default function KeyBar({ mods, onKey, onMod, onPalette, quickOpen, onQuick }) {
   return (
     <div
       className="keybar"
@@ -80,6 +81,7 @@ export default function KeyBar({ mods, onKey, onMod, onPalette }) {
       onMouseDown={(e) => e.preventDefault()}
     >
       {onPalette && <button type="button" tabIndex={-1} className="kb-key palette" title="명령 팔레트" onClick={onPalette}>⌘</button>}
+      {onQuick && <button type="button" tabIndex={-1} className={`kb-key quick ${quickOpen ? 'on' : ''}`} title="빠른 명령" aria-pressed={quickOpen} onClick={onQuick}>⚡</button>}
       {KEYS.map((k) => (
         <button
           key={k.id}
@@ -89,6 +91,33 @@ export default function KeyBar({ mods, onKey, onMod, onPalette }) {
           onClick={() => (k.mod ? onMod(k.id) : onKey(k.seq))}
         >{k.label}</button>
       ))}
+    </div>
+  );
+}
+
+/**
+ * 빠른 명령 막대: 키 막대 위에 뜨는 칩 줄. 등록한 명령(설정, PC·휴대폰 공유) 다음에 최근 명령(이 기기).
+ * 등록한 명령은 그 명령의 '바로 실행' 설정을 따르고, 최근 명령은 입력만 해 둔다(Enter 는 직접).
+ * onPick(cmd, run), onRegister() 명령 등록(팔레트 열기)
+ */
+export function QuickBar({ onPick, onRegister }) {
+  const { commands } = useSettings();
+  const recent = useSyncExternalStore(subscribeRecent, getRecent);
+  const reg = new Set(commands.map((c) => c.cmd));
+  const rec = recent.filter((c) => !reg.has(c));
+  return (
+    <div className="quickbar" onMouseDown={(e) => e.preventDefault()} role="toolbar" aria-label="빠른 명령">
+      {commands.map((c, i) => (
+        <button key={`c${i}`} type="button" tabIndex={-1} className="qb-chip reg" title={c.cmd} onClick={() => onPick(c.cmd, c.run)}>
+          {c.run && <span className="qb-run">⏎</span>}{c.name}
+        </button>
+      ))}
+      {rec.map((c) => (
+        <button key={`r${c}`} type="button" tabIndex={-1} className="qb-chip" title={c} onClick={() => onPick(c, false)}>{c}</button>
+      ))}
+      {!commands.length && !rec.length && <span className="qb-empty">명령을 실행하면 여기에 모입니다</span>}
+      <button type="button" tabIndex={-1} className="qb-chip ghost" onClick={onRegister}>＋ 등록</button>
+      {rec.length > 0 && <button type="button" tabIndex={-1} className="qb-chip ghost" onClick={clearRecent}>최근 지우기</button>}
     </div>
   );
 }
