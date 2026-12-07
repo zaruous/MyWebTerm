@@ -15,6 +15,7 @@ const initialLines = () => getSettings().initialLines;
 const pageLines = () => getSettings().pageLines;
 // 받아온 줄 위로 새 출력이 쌓일 여유분
 const LIVE_MARGIN = 2000;
+const TAP_SLOP = 10; // 이 픽셀 안에서 떼면 '탭'(크기 주인 가져오기), 넘게 움직이면 스크롤·끌기
 
 // 터미널 모양 관련 설정 → xterm 옵션
 // 배경 이미지를 쓰면 터미널 배경색을 반투명(termOpacity)으로 해서 뒤의 이미지(App 의 배경 레이어)가 보이게 한다
@@ -709,7 +710,18 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
     hostRef.current.addEventListener('input', onInputDedupe, { capture: true });
     hostRef.current.addEventListener('compositionend', onCompEndClear);
     const wrapEl = hostRef.current.parentElement;
-    wrapEl.addEventListener('pointerdown', claim, { capture: true });
+    // 누르기는 '움직이지 않은 탭·클릭'일 때만 크기를 가져온다. 스크롤·끌기로 가져오면 다른 화면에서 보던
+    // 터미널 크기가 바뀌어(SIGWINCH) 출력 중인 Claude Code 같은 화면이 접히며 내용이 중복으로 쌓인다(#3).
+    let tap = null;
+    const onTapDown = (e) => { tap = { id: e.pointerId, x: e.clientX, y: e.clientY }; };
+    const onTapUp = (e) => {
+      const t = tap; tap = null;
+      if (t && t.id === e.pointerId && Math.abs(e.clientX - t.x) < TAP_SLOP && Math.abs(e.clientY - t.y) < TAP_SLOP) claim();
+    };
+    const onTapCancel = () => { tap = null; };
+    wrapEl.addEventListener('pointerdown', onTapDown, { capture: true });
+    wrapEl.addEventListener('pointerup', onTapUp, { capture: true });
+    wrapEl.addEventListener('pointercancel', onTapCancel, { capture: true });
     wrapEl.addEventListener('keydown', claim, { capture: true });
     const focusSub = term.textarea && (() => {
       const h = () => onFocusRef.current?.();
@@ -747,7 +759,9 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
       el?.removeEventListener('compositionend', onCompEndClear);
       term.textarea?.removeEventListener('focus', onTaFocus);
       clearTimeout(clearTimer);
-      wrapEl.removeEventListener('pointerdown', claim, { capture: true });
+      wrapEl.removeEventListener('pointerdown', onTapDown, { capture: true });
+      wrapEl.removeEventListener('pointerup', onTapUp, { capture: true });
+      wrapEl.removeEventListener('pointercancel', onTapCancel, { capture: true });
       wrapEl.removeEventListener('keydown', claim, { capture: true });
       fitRef.current = null;
       focusSub?.();
