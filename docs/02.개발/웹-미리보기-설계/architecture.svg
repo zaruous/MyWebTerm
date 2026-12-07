@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1280 780" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-title architecture-desc" id="architecture-root">
+        <title id="architecture-title">웹 미리보기 아키텍처와 보안 경계</title>
+        <desc id="architecture-desc">브라우저의 미리보기 패널은 별도 Funnel 호스트를 거쳐 미리보기 프록시로만 들어가 컨테이너 개발 서버(또는 허용 목록의 Windows 개발 서버)에 닿고, 미리보기 페이지에서 webxterm 서버로 가는 요청은 Origin 검사로 경계에서 차단된다.</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #architecture-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', 'Noto Sans KR', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #architecture-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #architecture-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#architecture-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="architecture-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="architecture-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="architecture-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <!-- zones -->
+        <rect x="40" y="96" width="240" height="404" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="56" y="100" width="124" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="118" y="109" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">BROWSER · WEBXTERM UI</text>
+        <rect x="640" y="96" width="600" height="404" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="656" y="100" width="156" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="734" y="109" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">DOCKER · WEBXTERM CONTAINER</text>
+        <rect x="640" y="540" width="600" height="140" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="656" y="544" width="124" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="718" y="553" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">WINDOWS HOST · OPT-IN</text>
+        <!-- arrows (before nodes) -->
+        <!-- row 1: 터미널 패널 → webxterm 호스트 → webxterm 서버 -->
+        <line x1="256" y1="168" x2="336" y2="168" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+        <line x1="560" y1="168" x2="676" y2="168" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+        <!-- row 2: 미리보기 패널 → 미리보기 호스트 → 미리보기 프록시 → 개발 서버 -->
+        <line x1="256" y1="416" x2="336" y2="416" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+        <line x1="560" y1="416" x2="676" y2="416" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+        <line x1="880" y1="416" x2="996" y2="416" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+        <!-- 같은 프로세스: 서명 키 공유 (점선) -->
+        <line x1="780" y1="208" x2="780" y2="372" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#architecture-arrow)"/>
+        <!-- 선택: 허용 목록 포트만 Windows 호스트로 (점선) -->
+        <path d="M 780,456 V 608 Q 780,616 788,616 H 996" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#architecture-arrow)"/>
+        <!-- 금지 경로: 미리보기 JS → webxterm 서버 (/ws/term). 경계에서 멈춤 -->
+        <path d="M 256,384 H 302 Q 310,384 310,376 V 248 Q 310,240 318,240 H 628" fill="none" stroke="#2d3142" stroke-width="1.2" stroke-dasharray="2,3"/>
+        <line x1="632" y1="228" x2="632" y2="252" stroke="#2d3142" stroke-width="2"/>
+
+        <!-- arrow labels -->
+        <rect x="262" y="148" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="298" y="157" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HTTPS · WSS</text>
+        <rect x="262" y="396" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="298" y="405" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HTTPS · HMR</text>
+        <rect x="910" y="396" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="940" y="405" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HTTP + WS</text>
+        <rect x="792" y="284" width="68" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="826" y="293" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SHARED KEY</text>
+        <rect x="792" y="524" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="822" y="533" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ALLOWLIST</text>
+        <rect x="380" y="214" width="140" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="450" y="226" fill="#2d3142" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">Origin 검사로 거부</text>
+        <rect x="532" y="250" width="92" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="578" y="259" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">✕ /ws/term</text>
+        <!-- nodes -->
+        <rect x="64" y="136" width="192" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="64" y="136" width="192" height="64" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+        <rect x="72" y="144" width="20" height="12" rx="2" fill="none" stroke="#5a6580" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="82" y="153" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="160" y="172" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">터미널 패널</text>
+        <text x="160" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">xterm.js · dockview</text>
+        <rect x="64" y="368" width="192" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="64" y="368" width="192" height="96" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+        <rect x="72" y="376" width="40" height="12" rx="2" fill="none" stroke="#5a6580" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="92" y="385" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">IFRAME</text>
+        <text x="160" y="420" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">미리보기 패널</text>
+        <text x="160" y="436" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">&lt;iframe&gt; · preview origin</text>
+        <rect x="340" y="136" width="220" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="340" y="136" width="220" height="64" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <rect x="348" y="144" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.22"/>
+        <text x="368" y="153" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FUNNEL</text>
+        <text x="450" y="172" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">webxterm 호스트</text>
+        <text x="450" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">webxterm.&lt;tailnet&gt; :443</text>
+        <rect x="340" y="384" width="220" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="340" y="384" width="220" height="64" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <rect x="348" y="392" width="24" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.22"/>
+        <text x="360" y="401" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NEW</text>
+        <text x="450" y="420" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">미리보기 호스트</text>
+        <text x="450" y="436" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">webxterm-preview.&lt;tailnet&gt;</text>
+        <rect x="680" y="128" width="200" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="680" y="128" width="200" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="688" y="136" width="28" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="702" y="145" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+        <text x="780" y="172" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">webxterm 서버</text>
+        <text x="780" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">:7681 · /api · /ws</text>
+        <rect x="680" y="376" width="200" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="680" y="376" width="200" height="80" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <rect x="688" y="384" width="24" height="12" rx="2" fill="none" stroke="#bf4520" stroke-width="0.8" stroke-opacity="0.50"/>
+        <text x="700" y="393" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NEW</text>
+        <text x="780" y="420" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">미리보기 프록시</text>
+        <text x="780" y="436" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">:7682 · token · uid check</text>
+        <rect x="1000" y="376" width="200" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="1000" y="376" width="200" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="1008" y="384" width="24" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="1020" y="393" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DEV</text>
+        <text x="1100" y="420" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">개발 서버 (컨테이너)</text>
+        <text x="1100" y="436" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">127.0.0.1:&lt;port&gt; · term_&lt;id&gt;</text>
+        <rect x="1000" y="576" width="200" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="1000" y="576" width="200" height="80" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" stroke-dasharray="4,3" fill-opacity="0.02" stroke-opacity="0.20"/>
+        <rect x="1008" y="584" width="24" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.22"/>
+        <text x="1020" y="593" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OPT</text>
+        <text x="1100" y="620" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">개발 서버 (Windows)</text>
+        <text x="1100" y="636" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">host.docker.internal:&lt;port&gt;</text>
+        <!-- legend -->
+        <line x1="40" y1="704" x2="1240" y2="704" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="40" y="724" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="746" width="14" height="10" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <text x="60" y="756" fill="#4f5d75" font-size="12" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">새 관문(토큰·포트 주인 확인)</text>
+        <rect x="236" y="746" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="256" y="756" fill="#4f5d75" font-size="12" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">서버 프로세스</text>
+        <rect x="352" y="746" width="14" height="10" rx="2" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="372" y="756" fill="#4f5d75" font-size="12" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">Tailscale Funnel</text>
+        <rect x="488" y="746" width="14" height="10" rx="2" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+        <text x="508" y="756" fill="#4f5d75" font-size="12" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">브라우저 화면</text>
+        <rect x="608" y="746" width="14" height="10" rx="2" fill="#2d3142" stroke="#2d3142" stroke-width="1" stroke-dasharray="4,3" fill-opacity="0.02" stroke-opacity="0.20"/>
+        <text x="628" y="756" fill="#4f5d75" font-size="12" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">기본 꺼짐</text>
+        <line x1="712" y1="751" x2="740" y2="751" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+        <text x="748" y="756" fill="#4f5d75" font-size="12" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">허용 경로 HTTP·WS</text>
+        <line x1="876" y1="751" x2="904" y2="751" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#architecture-arrow)"/>
+        <text x="912" y="756" fill="#4f5d75" font-size="12" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">내부·선택 경로</text>
+        <line x1="1024" y1="751" x2="1048" y2="751" stroke="#2d3142" stroke-width="1.2" stroke-dasharray="2,3"/>
+        <line x1="1052" y1="743" x2="1052" y2="759" stroke="#2d3142" stroke-width="2"/>
+        <text x="1060" y="756" fill="#4f5d75" font-size="12" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">금지 경로(경계에서 차단)</text>
+
+      </svg>

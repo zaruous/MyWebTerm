@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>webxterm 웹 미리보기 — 화면 구상(목업)</title>
+<style>
+  :root {
+    --bg:#0e0e10; --panel:#131315; --sidebar:#111113; --elev:#1a1a1d; --hover:#1f1f23; --active:#26262b;
+    --border:#232327; --border-soft:#1c1c20; --text:#e8e8ea; --muted:#8b8b93; --faint:#5c5c64;
+    --accent:#8ea2ff; --green:#4ade80; --red:#f87171; --amber:#fbbf24;
+    --mono: "Cascadia Mono", Consolas, "D2Coding", monospace;
+    --sans: "Pretendard", "Malgun Gothic", system-ui, sans-serif;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#e9e9ec; font-family:var(--sans); color:var(--text); padding:32px; }
+  h2 { color:#222; font-size:18px; margin:0 0 4px; }
+  p.cap { color:#555; font-size:13px; margin:0 0 14px; }
+  .frame-wrap { margin-bottom:48px; }
+
+  /* ---------- 데스크톱 프레임 ---------- */
+  .desk { width:1440px; height:840px; background:var(--bg); border-radius:10px; overflow:hidden; display:flex; position:relative; border:1px solid #c8c8cc; }
+  .sb { width:248px; background:var(--sidebar); border-right:1px solid var(--border); padding:14px 10px; font-size:13px; }
+  .sb .brand { font-weight:700; padding:2px 8px 14px; display:flex; align-items:center; gap:8px; }
+  .sb .brand i { width:18px; height:18px; border-radius:5px; background:var(--accent); display:inline-block; }
+  .sb .sec { color:var(--faint); font-size:11px; padding:10px 8px 6px; letter-spacing:.04em; }
+  .sb .item { padding:7px 8px; border-radius:6px; color:#c9c9cf; display:flex; align-items:center; gap:8px; }
+  .sb .item.on { background:var(--active); color:var(--text); }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--green); flex:none; }
+  .dot.idle { background:var(--faint); }
+  .sb .port { font-family:var(--mono); font-size:12px; }
+  .sb .tag { margin-left:auto; font-size:10.5px; color:var(--muted); border:1px solid var(--border); border-radius:4px; padding:0 5px; }
+  .main { flex:1; display:flex; min-width:0; }
+  .group { display:flex; flex-direction:column; min-width:0; }
+  .tabs { height:34px; background:var(--panel); border-bottom:1px solid var(--border-soft); display:flex; align-items:stretch; font-size:12.5px; }
+  .tab { padding:0 14px; display:flex; align-items:center; gap:7px; color:var(--muted); border-right:1px solid var(--border-soft); }
+  .tab.on { background:var(--bg); color:var(--text); }
+  .tab .x { color:var(--faint); margin-left:4px; }
+  .tabs .acts { margin-left:auto; display:flex; gap:12px; align-items:center; padding:0 12px; color:var(--faint); font-size:13px; }
+  .sash { width:1px; background:var(--border); }
+
+  .term { flex:1; padding:12px 14px; font-family:var(--mono); font-size:13px; line-height:1.55; white-space:pre; color:#d7d7db; overflow:hidden; }
+  .c-g { color:var(--green); } .c-b { color:#7dd3fc; } .c-m { color:var(--muted); } .c-y { color:var(--amber); } .c-a { color:var(--accent); }
+  .link { color:#7dd3fc; text-decoration:underline; text-underline-offset:3px; }
+  .cursor { background:#d7d7db; color:var(--bg); }
+
+  /* 미리보기 패널 */
+  .pv-bar { height:40px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; align-items:center; gap:6px; padding:0 8px; font-size:12.5px; }
+  .ib { width:28px; height:28px; border-radius:6px; display:grid; place-items:center; color:#b9b9c0; font-size:14px; }
+  .ib.on { background:var(--active); color:var(--text); }
+  .chip { display:flex; align-items:center; gap:6px; background:var(--elev); border:1px solid var(--border); border-radius:6px; padding:3px 8px; font-family:var(--mono); font-size:12px; color:#cfd3ff; white-space:nowrap; }
+  .addr { flex:1; min-width:0; background:var(--bg); border:1px solid var(--border); border-radius:6px; height:28px; display:flex; align-items:center; padding:0 10px; font-family:var(--mono); font-size:12px; color:#c9c9cf; }
+  .addr .host { color:var(--faint); }
+  .seg { display:flex; border:1px solid var(--border); border-radius:6px; overflow:hidden; }
+  .seg span { padding:4px 8px; font-size:12px; color:var(--muted); }
+  .seg span.on { background:var(--active); color:var(--text); }
+  .hmr { display:flex; align-items:center; gap:5px; color:var(--green); font-size:11.5px; padding:0 4px; white-space:nowrap; }
+  .pv-body { flex:1; background:#1b1b1f; display:flex; justify-content:center; align-items:flex-start; padding:0; overflow:hidden; position:relative; }
+
+  /* 미리보기 안의 가상 사이트 */
+  .site { width:100%; height:100%; background:#fbfaf7; color:#1f2328; font-family:var(--sans); overflow:hidden; }
+  .site nav { display:flex; align-items:center; gap:22px; padding:16px 32px; border-bottom:1px solid #ece9e2; font-size:14px; }
+  .site nav b { font-size:17px; margin-right:auto; letter-spacing:-.01em; }
+  .site nav .cta { background:#1f2328; color:#fff; padding:7px 14px; border-radius:6px; font-size:13px; }
+  .site .hero { padding:56px 32px 28px; display:grid; grid-template-columns:1.1fr .9fr; gap:28px; align-items:center; }
+  .site h1 { font-size:38px; line-height:1.2; margin:0 0 14px; letter-spacing:-.02em; }
+  .site h1 em { font-style:normal; color:#c2410c; }
+  .site .lead { color:#57606a; font-size:15px; line-height:1.6; margin:0 0 22px; }
+  .site .btns { display:flex; gap:10px; }
+  .site .btn1 { background:#c2410c; color:#fff; padding:10px 18px; border-radius:7px; font-size:14px; }
+  .site .btn2 { border:1px solid #d0d7de; padding:10px 18px; border-radius:7px; font-size:14px; }
+  .site .img { height:230px; border-radius:12px; background:linear-gradient(135deg,#fed7aa,#fdba74 45%,#c2410c); position:relative; }
+  .site .img::after { content:""; position:absolute; inset:28px 40px; border-radius:50%; background:radial-gradient(circle at 40% 35%,#fff7ed,#fdba74 60%,transparent 61%); }
+  .site .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; padding:8px 32px; }
+  .site .card { border:1px solid #ece9e2; border-radius:10px; padding:16px; background:#fff; font-size:13px; color:#57606a; }
+  .site .card b { display:block; color:#1f2328; font-size:14.5px; margin-bottom:6px; }
+  .hmr-toast { position:absolute; right:14px; bottom:14px; background:#111113ee; color:#e8e8ea; border:1px solid var(--border); border-radius:8px; padding:8px 12px; font-size:12px; display:flex; gap:8px; align-items:center; }
+
+  /* 주석 번호 */
+  .note { position:absolute; width:24px; height:24px; border-radius:50%; background:#ff5c38; color:#fff; font-weight:700; font-size:13px; display:grid; place-items:center; box-shadow:0 0 0 3px #ff5c3840; z-index:5; font-family:var(--sans); }
+  .legend { width:1440px; margin-top:14px; display:grid; grid-template-columns:repeat(3,1fr); gap:10px 24px; font-size:13px; color:#333; }
+  .legend div { display:flex; gap:8px; align-items:flex-start; line-height:1.5; }
+  .legend b.n { flex:none; width:20px; height:20px; border-radius:50%; background:#ff5c38; color:#fff; font-size:11.5px; display:grid; place-items:center; margin-top:1px; }
+
+  /* 명령 팔레트 오버레이 */
+  .dim { position:absolute; inset:0; background:#0008; display:flex; justify-content:center; padding-top:90px; z-index:4; }
+  .pal { width:560px; background:var(--elev); border:1px solid var(--border); border-radius:10px; overflow:hidden; height:max-content; font-size:13.5px; }
+  .pal .q { padding:12px 14px; border-bottom:1px solid var(--border); font-size:14px; }
+  .pal .q span { color:var(--faint); }
+  .pal .h { padding:8px 14px 4px; font-size:11px; color:var(--faint); }
+  .pal .r { padding:9px 14px; display:flex; align-items:center; gap:10px; color:#cfcfd5; }
+  .pal .r.on { background:var(--active); color:var(--text); }
+  .pal .r .p { font-family:var(--mono); font-size:12.5px; min-width:120px; }
+  .pal .r .d { color:var(--muted); font-size:12.5px; }
+  .pal .r .k { margin-left:auto; font-size:11px; color:var(--muted); border:1px solid var(--border); border-radius:4px; padding:0 6px; }
+  .pal .r.off { color:var(--faint); }
+
+  /* ---------- 휴대폰 프레임 ---------- */
+  .phones { display:flex; gap:40px; align-items:flex-start; }
+  .phone { width:390px; height:800px; background:var(--bg); border-radius:36px; border:10px solid #1c1c1f; overflow:hidden; display:flex; flex-direction:column; position:relative; }
+  .ph-top { height:44px; display:flex; align-items:center; padding:0 14px; gap:10px; background:var(--panel); border-bottom:1px solid var(--border); font-size:13px; }
+  .ph-top .t { font-weight:600; }
+  .ph-top .pg { margin-left:auto; display:flex; gap:5px; }
+  .ph-top .pg i { width:6px; height:6px; border-radius:50%; background:var(--faint); display:block; }
+  .ph-top .pg i.on { background:var(--accent); width:16px; border-radius:3px; }
+  .ph-bar { display:flex; gap:6px; align-items:center; padding:7px 8px; background:var(--panel); border-bottom:1px solid var(--border); }
+  .ph-bar .addr { height:30px; font-size:11.5px; }
+  .ph .site nav { padding:12px 16px; gap:12px; font-size:12px; }
+  .ph .site nav b { font-size:15px; }
+  .ph .site .hero { grid-template-columns:1fr; padding:22px 16px 14px; gap:16px; }
+  .ph .site h1 { font-size:26px; }
+  .ph .site .lead { font-size:13px; }
+  .ph .site .img { height:140px; }
+  .ph .site .cards { grid-template-columns:1fr; padding:4px 16px; gap:10px; }
+  .ph .keys { height:44px; background:var(--panel); border-top:1px solid var(--border); display:flex; gap:6px; padding:6px 8px; font-size:12px; color:#c9c9cf; }
+  .ph .keys span { border:1px solid var(--border); background:var(--elev); border-radius:6px; padding:5px 9px; }
+  .swipe-hint { position:absolute; top:50%; left:-2px; color:var(--accent); font-size:22px; opacity:.85; }
+  .ph-term { flex:1; padding:10px; font-family:var(--mono); font-size:11.5px; line-height:1.55; white-space:pre-wrap; color:#d7d7db; }
+  .sheet { position:absolute; left:0; right:0; bottom:0; background:var(--elev); border-top:1px solid var(--border); border-radius:16px 16px 0 0; padding:10px 14px 18px; font-size:13.5px; z-index:4; }
+  .sheet .grab { width:38px; height:4px; background:var(--faint); border-radius:2px; margin:0 auto 10px; }
+  .sheet .r { padding:10px 4px; border-bottom:1px solid var(--border-soft); display:flex; gap:10px; }
+  .sheet .r:last-child { border:0; }
+  .sheet .r.main { color:var(--accent); font-weight:600; }
+</style>
+</head>
+<body>
+
+<!-- ===================== ① 데스크톱: 터미널 + 미리보기 분할 ===================== -->
+<section class="frame-wrap" id="shot-desktop">
+  <h2>① 데스크톱 — 터미널 오른쪽에 미리보기</h2>
+  <p class="cap">터미널에서 <code>npm run dev</code> 를 띄우고, 출력된 <code>localhost:5173</code> 링크를 누르면 오른쪽 분할로 미리보기 패널이 열린다. 파일을 저장하면 HMR 로 즉시 반영된다.</p>
+  <div class="desk">
+    <aside class="sb">
+      <div class="brand"><i></i>webxterm</div>
+      <div class="sec">터미널</div>
+      <div class="item on"><span class="dot"></span>cafe-site · dev</div>
+      <div class="item"><span class="dot idle"></span>cafe-site · git</div>
+      <div class="item"><span class="dot idle"></span>server logs</div>
+      <div class="sec">미리보기 · 열린 포트</div>
+      <div class="item on"><span class="dot"></span><span class="port">:5173</span><span style="color:var(--muted);font-size:12px">vite</span><span class="tag">컨테이너</span></div>
+      <div class="item"><span class="dot idle"></span><span class="port">:3000</span><span style="color:var(--muted);font-size:12px">node</span><span class="tag">컨테이너</span></div>
+      <div class="item"><span class="dot idle"></span><span class="port">:8080</span><span style="color:var(--muted);font-size:12px"></span><span class="tag">PC</span></div>
+    </aside>
+    <div class="main">
+      <div class="group" style="width:520px">
+        <div class="tabs"><div class="tab on"><span class="dot"></span>cafe-site · dev<span class="x">×</span></div><div class="tab">cafe-site · git</div><div class="acts">⇥ ⇩ ⋯</div></div>
+<div class="term"><span class="c-g">term_1@webxterm</span>:<span class="c-b">~/cafe-site</span>$ npm run dev
+
+<span class="c-m">&gt; cafe-site@0.1.0 dev</span>
+<span class="c-m">&gt; vite</span>
+
+  <span class="c-g">VITE v8.4.1</span>  ready in <b>312</b> ms
+
+  <span class="c-g">➜</span>  <b>Local</b>:   <span class="link">http://localhost:5173/</span>
+  <span class="c-m">➜  Network: use --host to expose</span>
+  <span class="c-m">➜  press h + enter to show help</span>
+
+<span class="c-m">10:42:07</span> <span class="c-a">[vite]</span> <span class="c-g">hmr update</span> /src/Hero.jsx
+<span class="c-m">10:42:31</span> <span class="c-a">[vite]</span> <span class="c-g">hmr update</span> /src/styles.css
+<span class="c-m">10:43:02</span> <span class="c-a">[vite]</span> <span class="c-g">hmr update</span> /src/Hero.jsx
+<span class="cursor"> </span></div>
+      </div>
+      <div class="sash"></div>
+      <div class="group" style="flex:1">
+        <div class="tabs"><div class="tab on">◧ 미리보기 :5173<span class="x">×</span></div><div class="acts">⋯</div></div>
+        <div class="pv-bar">
+          <span class="ib">←</span><span class="ib">→</span><span class="ib">⟳</span>
+          <span class="chip">● 컨테이너 : 5173</span>
+          <div class="addr"><span class="host">localhost:5173</span>/menu?lang=ko</div>
+          <div class="seg"><span>📱</span><span>▭</span><span class="on">🖥</span></div>
+          <span class="hmr">● HMR</span>
+          <span class="ib">↗</span>
+        </div>
+        <div class="pv-body">
+          <div class="site">
+            <nav><b>Morning Roast</b><span>메뉴</span><span>매장</span><span>이야기</span><span class="cta">주문하기</span></nav>
+            <div class="hero">
+              <div>
+                <h1>오늘의 커피,<br><em>갓 볶은</em> 원두로.</h1>
+                <p class="lead">매일 아침 직접 로스팅한 원두로 내린 커피를 만나보세요. 매장 픽업과 정기 배송을 지원합니다.</p>
+                <div class="btns"><span class="btn1">메뉴 보기</span><span class="btn2">가까운 매장</span></div>
+              </div>
+              <div class="img"></div>
+            </div>
+            <div class="cards">
+              <div class="card"><b>싱글 오리진</b>에티오피아·콜롬비아 등 산지별 원두</div>
+              <div class="card"><b>정기 배송</b>2주마다 신선한 원두를 집으로</div>
+              <div class="card"><b>매장 픽업</b>앱으로 주문하고 바로 수령</div>
+            </div>
+          </div>
+          <div class="hmr-toast"><span style="color:var(--green)">●</span>Hero.jsx 저장됨 → 화면 갱신</div>
+        </div>
+      </div>
+    </div>
+    <span class="note" style="left:546px;top:184px">1</span>
+    <span class="note" style="left:872px;top:28px">2</span>
+    <span class="note" style="left:1262px;top:28px">3</span>
+    <span class="note" style="left:1410px;top:28px">4</span>
+    <span class="note" style="left:234px;top:184px">5</span>
+    <span class="note" style="left:1184px;top:790px">6</span>
+  </div>
+  <div class="legend">
+    <div><b class="n">1</b><span>터미널 출력의 <code>localhost:&lt;포트&gt;</code> 링크를 누르면 새 탭 대신 오른쪽 미리보기로 연다 (Ctrl+클릭은 새 탭)</span></div>
+    <div><b class="n">2</b><span>대상 표시: 컨테이너 / PC(Windows 호스트) 와 포트. 누르면 다른 열린 포트로 바꾼다</span></div>
+    <div><b class="n">3</b><span>화면 폭 전환: 휴대폰(390) · 태블릿(768) · 전체. 반응형을 한 화면에서 확인</span></div>
+    <div><b class="n">4</b><span>새 탭에서 열기 — 미리보기 출처로 전체 화면 확인</span></div>
+    <div><b class="n">5</b><span>사이드바에 내 셸 계정이 연 포트를 자동으로 보여 준다. 끌어다 놓으면 원하는 위치에 미리보기</span></div>
+    <div><b class="n">6</b><span>파일 저장 → 개발 서버 HMR 이 프록시를 거쳐 그대로 동작</span></div>
+  </div>
+</section>
+
+<!-- ===================== ② 명령 팔레트: 포트 골라 열기 ===================== -->
+<section class="frame-wrap" id="shot-palette">
+  <h2>② 명령 팔레트 — 열린 포트 골라 미리보기</h2>
+  <p class="cap">Ctrl+Shift+P → "미리보기" 를 입력하면 내 셸 계정이 연 포트(컨테이너)와 허용된 PC 포트가 목록으로 나온다. 허용되지 않은 포트는 열 수 없다.</p>
+  <div class="desk" style="height:560px">
+    <aside class="sb">
+      <div class="brand"><i></i>webxterm</div>
+      <div class="sec">터미널</div>
+      <div class="item on"><span class="dot"></span>cafe-site · dev</div>
+      <div class="item"><span class="dot idle"></span>cafe-site · git</div>
+    </aside>
+    <div class="main"><div class="group" style="flex:1">
+      <div class="tabs"><div class="tab on"><span class="dot"></span>cafe-site · dev</div></div>
+<div class="term"><span class="c-g">term_1@webxterm</span>:<span class="c-b">~/cafe-site</span>$ npm run dev
+  <span class="c-g">➜</span>  <b>Local</b>:   <span class="link">http://localhost:5173/</span></div>
+    </div></div>
+    <div class="dim">
+      <div class="pal">
+        <div class="q">미리보기<span>▏</span></div>
+        <div class="h">컨테이너 — 내 셸 계정이 연 포트</div>
+        <div class="r on"><span class="p">localhost:5173</span><span class="d">vite · cafe-site</span><span class="k">오른쪽에 열기</span></div>
+        <div class="r"><span class="p">localhost:3000</span><span class="d">node · api-mock</span></div>
+        <div class="h">PC (Windows 호스트) — 허용 목록</div>
+        <div class="r"><span class="p">localhost:8080</span><span class="d">허용 범위 8000–8099</span></div>
+        <div class="r off"><span class="p">localhost:22</span><span class="d">허용되지 않은 포트</span></div>
+        <div class="h">직접 입력</div>
+        <div class="r"><span class="p">포트 번호 입력…</span><span class="d">예: 4321</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== ③ 휴대폰 ===================== -->
+<section class="frame-wrap" id="shot-mobile">
+  <h2>③ 휴대폰 — 밀어서 터미널 ↔ 미리보기</h2>
+  <p class="cap">휴대폰에서는 분할 대신 한 장씩 보여 주고, 좌우로 밀어 터미널과 미리보기를 오간다. 링크를 꾹 누르면 "미리보기로 열기" 메뉴가 뜬다.</p>
+  <div class="phones">
+    <div class="phone">
+      <div class="ph-top"><span class="t">cafe-site · dev</span><span class="pg"><i class="on"></i><i></i></span></div>
+<div class="ph-term"><span class="c-g">term_1@webxterm</span>:<span class="c-b">~/cafe-site</span>$ npm run dev
+
+  <span class="c-g">VITE v8.4.1</span> ready in 312 ms
+
+  <span class="c-g">➜</span> Local: <span class="link">http://localhost:5173/</span>
+
+<span class="c-m">10:43</span> <span class="c-a">[vite]</span> <span class="c-g">hmr update</span> /src/Hero.jsx</div>
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="r" style="color:var(--muted);font-family:var(--mono);font-size:12px">http://localhost:5173/</div>
+        <div class="r main">◧ 미리보기로 열기</div>
+        <div class="r">↗ 새 탭에서 열기</div>
+        <div class="r">⧉ 주소 복사</div>
+      </div>
+    </div>
+    <div class="phone ph">
+      <div class="ph-top"><span class="t">◧ 미리보기 :5173</span><span class="pg"><i></i><i class="on"></i></span></div>
+      <div class="ph-bar"><span class="ib">⟳</span><div class="addr"><span class="host">:5173</span>/</div><span class="chip" style="font-size:11px">컨테이너</span><span class="ib">↗</span></div>
+      <div style="flex:1;overflow:hidden">
+        <div class="site">
+          <nav><b>Morning Roast</b><span class="cta">주문</span></nav>
+          <div class="hero">
+            <div><h1>오늘의 커피,<br><em>갓 볶은</em> 원두로.</h1>
+            <p class="lead">매일 아침 직접 로스팅한 원두로 내린 커피를 만나보세요.</p>
+            <div class="btns"><span class="btn1">메뉴 보기</span><span class="btn2">매장</span></div></div>
+            <div class="img"></div>
+          </div>
+          <div class="cards"><div class="card"><b>싱글 오리진</b>산지별 원두</div></div>
+        </div>
+      </div>
+      <span class="swipe-hint">‹</span>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>

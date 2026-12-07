@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="flow-title flow-desc" id="flow-root">
+        <title id="flow-title">미리보기 프록시 요청 허용 판단</title>
+        <desc id="flow-desc">미리보기 리스너(:7682)에 들어온 HTTP·WebSocket 요청이 진입 토큰, wxp 쿠키와 로그인 세션, 대상 포트 허용 검사를 거쳐 개발 서버로 프록시되거나 401·403·502 거절 응답으로 끝나는 판단 흐름.</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #flow-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #flow-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #flow-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#flow-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="flow-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- ===== Arrows (drawn first, behind nodes) ===== -->
+        <!-- Entry: request arrives at :7682 -->
+        <line x1="168" y1="576" x2="168" y2="448" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D1 YES (enter path) up to D1a -->
+        <line x1="168" y1="352" x2="168" y2="248" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D1a YES up to cookie + 302 -->
+        <line x1="168" y1="152" x2="168" y2="104" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D1a NO right to reject -->
+        <line x1="256" y1="200" x2="344" y2="200" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D1 NO right to D2 -->
+        <line x1="256" y1="400" x2="312" y2="400" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D2 YES right to D3 -->
+        <line x1="488" y1="400" x2="544" y2="400" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D3 YES right to proxy -->
+        <line x1="720" y1="400" x2="776" y2="400" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- Proxy right to D4 -->
+        <line x1="956" y1="400" x2="1000" y2="400" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D4 YES down to end -->
+        <line x1="1088" y1="448" x2="1088" y2="504" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D2 NO up to reject -->
+        <line x1="400" y1="352" x2="400" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D3 NO up to reject -->
+        <line x1="632" y1="352" x2="632" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+        <!-- D4 NO up to reject -->
+        <line x1="1088" y1="352" x2="1088" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#flow-arrow)"/>
+
+        <!-- Entry start dot -->
+        <circle cx="168" cy="580" r="4" fill="#2d3142"/>
+
+        <!-- ===== Arrow labels (masked, 8px gap from stroke) ===== -->
+        <rect x="176" y="528" width="84" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="218" y="537" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">HTTP·WS :7682</text>
+
+        <rect x="176" y="294" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="192" y="303" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">YES</text>
+
+        <rect x="176" y="122" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="192" y="131" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">YES</text>
+
+        <rect x="272" y="180" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="300" y="189" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">NO · 401</text>
+
+        <rect x="272" y="380" width="24" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="284" y="389" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">NO</text>
+
+        <rect x="500" y="380" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="516" y="389" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">YES</text>
+
+        <rect x="732" y="380" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="748" y="389" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">YES</text>
+
+        <rect x="1096" y="470" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1112" y="479" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">YES</text>
+
+        <rect x="408" y="282" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="436" y="291" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">NO · 401</text>
+
+        <rect x="640" y="282" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="668" y="291" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">NO · 403</text>
+
+        <rect x="1096" y="282" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1124" y="291" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">NO · 502</text>
+
+        <!-- ===== Nodes ===== -->
+        <!-- End oval: cookie + 302 -->
+        <rect x="88" y="56" width="160" height="48" rx="20" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="168" y="78" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">쿠키 발급 → 302</text>
+        <text x="168" y="93" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Set-Cookie wxp · /</text>
+
+        <!-- D1a: token valid? -->
+        <polygon points="168,152 256,200 168,248 80,200" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="168" y="198" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">토큰 유효?</text>
+        <text x="168" y="213" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">sig · 60s · once</text>
+
+        <!-- Reject (merged 401 / 403 / 502) -->
+        <rect x="344" y="176" width="792" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="836" y="197" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">거절 응답 (안내 페이지)</text>
+        <text x="836" y="213" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">401 no token/session · 403 port denied · 502 dev server down</text>
+
+        <!-- D1: enter path? -->
+        <polygon points="168,352 256,400 168,448 80,400" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="168" y="398" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">진입 경로?</text>
+        <text x="168" y="413" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">/__wxp/enter</text>
+
+        <!-- D2: cookie + session valid? -->
+        <polygon points="400,352 488,400 400,448 312,400" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="398" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">쿠키·세션 유효?</text>
+        <text x="400" y="413" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">wxp + sid alive</text>
+
+        <!-- D3: target port allowed? -->
+        <polygon points="632,352 720,400 632,448 544,400" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="632" y="398" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">대상 포트 허용?</text>
+        <text x="632" y="413" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">uid / allowlist</text>
+
+        <!-- Proxy (focal) -->
+        <rect x="776" y="368" width="180" height="64" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <text x="866" y="390" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">프록시 전달</text>
+        <text x="866" y="406" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Host·Origin → localhost</text>
+        <text x="866" y="420" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">strip cookies · ws pipe</text>
+
+        <!-- D4: upstream connect ok? -->
+        <polygon points="1088,352 1176,400 1088,448 1000,400" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="1088" y="398" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">대상 연결 성공?</text>
+        <text x="1088" y="413" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">connect :port</text>
+
+        <!-- End oval: response delivered (focal) -->
+        <rect x="1000" y="504" width="176" height="48" rx="20" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <text x="1088" y="526" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" text-anchor="middle">응답 전달</text>
+        <text x="1088" y="541" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">frame-ancestors webxterm</text>
+
+        <!-- ===== Legend ===== -->
+        <line x1="40" y1="632" x2="1240" y2="632" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="40" y="652" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND · SHAPE CARRIES TYPE</text>
+
+        <circle cx="52" cy="676" r="4" fill="#2d3142"/>
+        <text x="64" y="679" fill="#4f5d75" font-size="8.5" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">요청 진입</text>
+
+        <rect x="160" y="670" width="24" height="12" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="192" y="679" fill="#4f5d75" font-size="8.5" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">종료 (타원)</text>
+
+        <rect x="300" y="670" width="24" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="332" y="679" fill="#4f5d75" font-size="8.5" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">처리 (사각형)</text>
+
+        <polygon points="452,676 464,670 476,676 464,682" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="484" y="679" fill="#4f5d75" font-size="8.5" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">판단 (마름모)</text>
+
+        <rect x="600" y="670" width="24" height="12" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <text x="632" y="679" fill="#4f5d75" font-size="8.5" font-family="'Geist', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">허용된 요청이 지나는 곳</text>
+      </svg>
