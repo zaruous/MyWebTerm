@@ -186,6 +186,22 @@ setInterval(() => {
   for (const [k, e] of usedStates) if (e < now) usedStates.delete(k);
 }, 60_000).unref();
 
+// 웹 미리보기 쿠키가 묶인 로그인 세션이 아직 살아 있는지(로그아웃·만료되면 미리보기도 끊는다)
+export function sessionAlive(sid) {
+  const s = sessions.get(sid);
+  return !!s && s.exp > Date.now();
+}
+
+// webxterm 화면의 출처 목록(미리보기 iframe 의 부모로 허용할 곳). 공개 주소가 없으면(로컬 모드) null
+export function appOrigins() {
+  if (!cfg?.base) return null;
+  return [...new Set([cfg.base.origin, ...ALLOWED])];
+}
+
+// 미리보기 출처를 iframe 으로 넣을 수 있게 CSP frame-src 에 추가한다
+let frameSrc = null;
+export function allowFrame(origin) { frameSrc = origin; }
+
 // WebSocket 을 세션에 묶어 로그아웃/만료 시 함께 닫는다.
 export function bindSocket(user, ws) {
   const s = user?.sid && sessions.get(user.sid);
@@ -203,7 +219,7 @@ export function htmlHeaders() {
   return {
     'Content-Security-Policy': [
       "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", `img-src ${img.join(' ')}`,
-      "font-src 'self' data:", `connect-src ${connect.join(' ')}`, "object-src 'none'", "base-uri 'none'",
+      "font-src 'self' data:", `connect-src ${connect.join(' ')}`, `frame-src 'self'${frameSrc ? ` ${frameSrc}` : ''}`, "object-src 'none'", "base-uri 'none'",
       "form-action 'self'", "frame-ancestors 'none'",
     ].join('; '),
     ...commonHeaders(),

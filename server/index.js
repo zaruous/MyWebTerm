@@ -9,7 +9,8 @@ import { SessionManager, intEnv } from './sessions.js';
 import { initAccounts, describeAccounts, accountFor, ownerKey } from './accounts.js';
 import { handleDirs } from './dirs.js';
 import { handleSettings, userSettings } from './settings.js';
-import { initAuth, authenticate, handleAuthRoute, sameOrigin, stripBase, bindSocket, htmlHeaders, commonHeaders } from './auth.js';
+import { initAuth, authenticate, handleAuthRoute, sameOrigin, stripBase, bindSocket, htmlHeaders, commonHeaders, sessionAlive, appOrigins, allowFrame } from './auth.js';
+import { initPreview, previewEnabled, previewOrigin, previewInfo, issuePreview, startPreviewServer } from './preview.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -33,6 +34,13 @@ const SLOW_CLIENT_BYTES = 8 * 1024 * 1024;
 // 인증 모드 결정. 비루프백 HOST 인데 인증 미설정이면 여기서 예외 → 시작 거부.
 if (!setupError) {
   try { initAuth({ host: HOST, local: process.argv.includes('--local') }); } catch (e) { setupError = e; }
+}
+// 웹 미리보기(WEBXTERM_PREVIEW_URL 이 있을 때만). 설정이 잘못되면 다른 설정 오류처럼 시작을 거부한다
+if (!setupError) {
+  try {
+    const terminalPids = (owner) => [...manager.sessions.values()].filter((s) => s.owner === owner && !s.exited).map((s) => s.pty.pid);
+    if (initPreview({ appOrigins: appOrigins(), local: process.argv.includes('--local'), selfPorts: [PORT], terminalPids })) allowFrame(previewOrigin());
+  } catch (e) { setupError = e; }
 }
 // 설정 오류면 터미널 기능은 하나도 열지 않고, 콘솔 가이드 + "설정 필요" 페이지(503)만 제공한다.
 // (아래 코드는 실행되지 않도록 여기서 멈춘다. /healthz 도 503 이라 배포 스크립트는 실패로 보고 되돌린다)
@@ -185,6 +193,22 @@ async function api(req, res, pathname, user) {
   return json(res, 405, { error: 'method not allowed' });
 }
 
+// 웹 미리보기: GET = 켜짐 여부·내가 연 포트 목록, POST {target, port, path} = 진입 URL(60초·1회용 토큰) 발급
+async function previewApi(req, res, user) {
+  if (req.method === 'GET') {
+    if (!previewEnabled()) return json(res, 200, { enabled: false });
+    let account; try { account = accountFor(user); } catch { return json(res, 500, { error: '터미널 계정을 준비하지 못했습니다' }); }
+    return json(res, 200, await previewInfo(user, account));
+  }
+  if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' });
+  if (!sameOrigin(req)) return json(res, 403, { error: 'bad origin' });
+  const body = await readBody(req);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'bad body' });
+  let account; try { account = accountFor(user); } catch { return json(res, 500, { error: '터미널 계정을 준비하지 못했습니다' }); }
+  const r = await issuePreview(user, account, body);
+  return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, r);
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = URL.parse(req.url, 'http://x');
@@ -200,6 +224,7 @@ const server = http.createServer(async (req, res) => {
       if (await handleDirs(req, res, pathname, url.searchParams, json, account)) return;
     }
     if (await handleSettings(req, res, pathname, user, json)) return;
+    if (pathname === '/api/preview') return await previewApi(req, res, user);
     if (pathname.startsWith('/api/')) return await api(req, res, pathname, user);
     return await serveStatic(req, res, pathname);
   } catch (e) {
@@ -366,3 +391,4 @@ if (process.platform !== 'win32') process.on('SIGHUP', shutdown);
 
 server.on('error', (e) => { console.error(`[server] 시작 실패: ${e.message}`); manager.dispose(); process.exit(1); });
 server.listen(PORT, HOST, () => console.log(`webxterm listening on http://${HOST}:${PORT}`));
+if (previewEnabled()) startPreviewServer({ sessionAlive });

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSettings, updateSettings } from './settings.js';
 import { askConfirm } from './ConfirmDialog.jsx';
+import { previewHost, previewInfo } from './PreviewView.jsx';
 
 // 명령 팔레트(Ctrl+Shift+P, 탭 바·키 막대의 ⌘ 버튼).
 // - 등록한 명령: 고르면 활성 터미널에 보낸다(바로 실행 또는 입력만). 설정과 같이 서버에 저장 → PC·휴대폰 공유
@@ -80,6 +81,10 @@ export default function CommandPalette({ actions, terminal, onClose, initialEdit
     const list = [...cmdItems, ...actions].filter((it) => match(it, words));
     if (q.trim()) {
       const text = q.trim();
+      const pm = /^(?:localhost)?:?(\d{2,5})(\/.*)?$/.exec(text);
+      if (pm && !pm[2] && list.some((it) => it.id === `pv-${Number(pm[1])}`)) { /* 열린 포트 목록에 이미 있다 */ } else if (pm && previewInfo().enabled && previewHost.open) {
+        list.unshift({ id: 'adhoc-preview', label: `미리보기 열기: localhost:${pm[1]}${pm[2] || ''}`, hint: '내 터미널의 포트, 없으면 허용된 PC 포트', run: () => { onClose(); previewHost.open({ target: 'auto', port: Number(pm[1]), path: pm[2] || '/' }); } });
+      }
       if (terminal) list.push({ id: 'adhoc-send', label: `터미널에서 실행: ${text}`, hint: 'Enter 를 붙여 보냅니다', run: () => sendCmd({ cmd: text, run: true }) });
       list.push({ id: 'adhoc-add', label: `명령으로 등록: ${text}`, run: () => setEdit({ name: '', cmd: text, run: true }) });
     }

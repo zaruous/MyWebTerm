@@ -68,6 +68,27 @@ services:
       - webxterm
     restart: unless-stopped
 
+  # 웹 미리보기(선택): 개발 서버 화면을 webxterm 과 다른 출처로 공개한다 → https://<TS_PREVIEW_HOSTNAME>.<tailnet>.ts.net → webxterm:7682
+  # 켜기: deploy/docker/.env 에 TS_PREVIEW_AUTHKEY, deploy/secrets/webxterm.env 에 WEBXTERM_PREVIEW_URL 을 넣고
+  #       docker compose ... --profile preview up -d
+  tailscale-preview:
+    profiles: [preview]
+    image: tailscale/tailscale:stable
+    container_name: webxterm-preview-tailscale
+    hostname: webxterm-preview-ts
+    environment:
+      - TS_AUTHKEY=${TS_PREVIEW_AUTHKEY:-}   # 비어 있으면 tailscale 이 로그인 URL 을 기다린다(로그로 확인)
+      - TS_HOSTNAME=${TS_PREVIEW_HOSTNAME:-webxterm-preview}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=true
+      - TS_SERVE_CONFIG=/config/serve.json
+    volumes:
+      - ts-preview-state:/var/lib/tailscale
+      - ./serve-preview.json:/config/serve.json:ro
+    depends_on:
+      - webxterm
+    restart: unless-stopped
+
 secrets:
   tools_key:
     file: ../secrets/tools_key
@@ -76,5 +97,6 @@ secrets:
 
 volumes:
   ts-state:
+  ts-preview-state:
   webxterm-data:
   webxterm-homes:
