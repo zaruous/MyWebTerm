@@ -17,8 +17,15 @@ import { authorizeUrl, exchangeAndFetchUser, randomToken } from './oauth.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOGIN_FILES = [path.join(ROOT, 'dist', 'login.html'), path.join(ROOT, 'web', 'public', 'login.html')];
-const SESSION_COOKIE = 'webxterm_sid';
-const OAUTH_COOKIE = 'webxterm_oauth';
+// 쿠키 이름: https + 루트 경로(하위 경로 없음)면 __Host- 접두사를 붙인다. 브라우저가 Secure·Path=/·Domain 없음을 강제하므로
+// 같은 사이트의 다른 호스트(예: 웹 미리보기 webxterm-preview.<tailnet>.ts.net 에서 도는 개발 사이트)가
+// Domain=<tailnet>.ts.net 쿠키를 심어 세션 쿠키를 가리거나 덮는 것(cookie tossing)을 막는다.
+// 하위 경로(/webxterm/)로 공개하면 Path=/ 가 아니라서 접두사 없이 쓴다.
+const SESSION_NAME = 'webxterm_sid';
+const OAUTH_NAME = 'webxterm_oauth';
+const cookieName = (name) => (cfg?.hostPrefix ? `__Host-${name}` : name);
+const sessionCookie = () => cookieName(SESSION_NAME);
+const oauthCookie = () => cookieName(OAUTH_NAME);
 const OAUTH_TTL_S = 600;
 const env = process.env;
 
@@ -53,6 +60,7 @@ export function initAuth({ host, local = false }) {
     basePath: base ? base.pathname : '/', // 예: '/webxterm/'
     cookiePath: base ? (base.pathname.replace(/\/$/, '') || '/') : '/',
     secure: base?.protocol === 'https:',
+    hostPrefix: base?.protocol === 'https:' && base.pathname === '/',
     trustProxy: env.WEBXTERM_TRUST_PROXY === '1',
   };
 
@@ -166,7 +174,7 @@ function cookie(req, name, value, maxAge) {
 
 // ---- 세션 ----
 function currentSession(req) {
-  const sid = unsign(cookies(req)[SESSION_COOKIE]);
+  const sid = unsign(cookies(req)[sessionCookie()]);
   if (!sid) return null;
   const s = sessions.get(sid);
   if (!s) return null;
@@ -290,9 +298,9 @@ export async function handleAuthRoute(req, res, pathname) {
     if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
     if (!sameOrigin(req)) return json(403, { error: 'bad origin' });
     if (cfg.mode !== 'gitlab') return json(200, { ok: true, authEnabled: false });
-    const sid = unsign(cookies(req)[SESSION_COOKIE]);
+    const sid = unsign(cookies(req)[sessionCookie()]);
     if (sid) endSession(sid, 'logged out');
-    return json(200, { ok: true, login: 'login' }, { 'Set-Cookie': cookie(req, SESSION_COOKIE, '', 0) });
+    return json(200, { ok: true, login: 'login' }, { 'Set-Cookie': cookie(req, sessionCookie(), '', 0) });
   }
 
   if (pathname === '/login' || pathname === '/login.html') {
@@ -308,7 +316,7 @@ export async function handleAuthRoute(req, res, pathname) {
     const payload = Buffer.from(JSON.stringify({ s: state, v: verifier, e: Date.now() + OAUTH_TTL_S * 1000 })).toString('base64url');
     res.writeHead(302, {
       Location: authorizeUrl(cfg, { state, verifier }),
-      'Set-Cookie': cookie(req, OAUTH_COOKIE, signed(payload), OAUTH_TTL_S),
+      'Set-Cookie': cookie(req, oauthCookie(), signed(payload), OAUTH_TTL_S),
       'Cache-Control': 'no-store',
       ...commonHeaders(),
     });
@@ -319,11 +327,11 @@ export async function handleAuthRoute(req, res, pathname) {
   if (pathname === '/auth/gitlab/callback') {
     if (req.method !== 'GET') return json(405, { error: 'method not allowed' });
     if (cfg.mode !== 'gitlab') return redirect('./');
-    const clear = { 'Set-Cookie': cookie(req, OAUTH_COOKIE, '', 0) }; // state 쿠키는 1회용
+    const clear = { 'Set-Cookie': cookie(req, oauthCookie(), '', 0) }; // state 쿠키는 1회용
     const fail = (code) => redirect(`login?error=${code}`, clear);
     const q = new URL(req.url, 'http://x').searchParams;
     let st = null;
-    try { st = JSON.parse(Buffer.from(unsign(cookies(req)[OAUTH_COOKIE]) || '', 'base64url').toString('utf8')); } catch {}
+    try { st = JSON.parse(Buffer.from(unsign(cookies(req)[oauthCookie()]) || '', 'base64url').toString('utf8')); } catch {}
     const state = q.get('state') || '';
     if (!st || typeof st.s !== 'string' || st.e < Date.now() || !safeEqual(st.s, state) || usedStates.has(st.s)) return fail('state');
     if (usedStates.size >= MAX_USED_STATES) return fail('busy'); // 무한 증가 방지(정상 사용에선 도달 불가)
@@ -358,7 +366,10 @@ export async function handleAuthRoute(req, res, pathname) {
     console.log(`[auth] 로그인: ${user.username} (id=${user.id}, ip=${clientIp(req)}${groups.length ? `, groups=${groups.join(',')}` : ''})`);
     res.writeHead(302, {
       Location: appUrl(pathname, './'),
-      'Set-Cookie': [cookie(req, OAUTH_COOKIE, '', 0), cookie(req, SESSION_COOKIE, signed(sid), Math.floor(cfg.sessionMs / 1000))],
+      'Set-Cookie': [
+        cookie(req, oauthCookie(), '', 0), cookie(req, sessionCookie(), signed(sid), Math.floor(cfg.sessionMs / 1000)),
+        ...(cfg.hostPrefix ? [cookie(req, SESSION_NAME, '', 0)] : []), // 접두사 없던 예전 쿠키 정리
+      ],
       'Cache-Control': 'no-store',
       ...commonHeaders(),
     });
