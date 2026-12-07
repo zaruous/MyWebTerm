@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DockviewReact, DockviewDefaultTab, themeDark } from 'dockview-react';
 import TerminalView, { terminals } from './TerminalView.jsx';
+import PreviewView, { previewHost, usePreviewInfo } from './PreviewView.jsx';
 import CommandPalette, { paletteHost, openPalette } from './CommandPalette.jsx';
 import { askConfirm, ConfirmHost } from './ConfirmDialog.jsx';
 import Sidebar from './Sidebar.jsx';
@@ -20,6 +21,9 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); inst
 window.addEventListener('appinstalled', () => { install.prompt = null; });
 const standalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
 const DRAG_MIME = 'application/x-webxterm-session';
+
+// 미리보기 패널 id: 'preview:<포트>' (터미널 세션 id 와 겹치지 않게)
+const isPreview = (id) => typeof id === 'string' && id.startsWith('preview:');
 
 const dropDirection = { left: 'left', right: 'right', top: 'above', bottom: 'below', center: 'within' };
 
@@ -102,6 +106,16 @@ function TerminalPanel({ params, api: panelApi }) {
   return <TerminalView sessionId={params.sessionId} exited={s?.exited} onFocus={() => panelApi.setActive()} swipe={swipeHost} />;
 }
 
+function PreviewPanel({ params, api: panelApi }) {
+  return (
+    <PreviewView
+      target={params.target} port={params.port} path={params.path}
+      onParams={(p) => panelApi.updateParameters({ ...params, ...p })}
+      onFocus={() => panelApi.setActive()}
+    />
+  );
+}
+
 // 그룹에서 보이는 세션의 시작 폴더(새 탭/분할이 이어받는다)
 const groupCwd = (group) => sessionsRef.current.find((s) => s.id === group.activePanel?.id)?.cwd;
 
@@ -147,7 +161,7 @@ function Watermark() {
   );
 }
 
-const components = { terminal: TerminalPanel };
+const components = { terminal: TerminalPanel, preview: PreviewPanel };
 
 // 탭 더블클릭 → 그 자리에서 이름 변경 (Enter 저장, Esc 취소, 포커스 잃으면 저장)
 function TerminalTab(props) {
@@ -180,6 +194,7 @@ function TerminalTab(props) {
     if (choice === 'hide') props.api.close();
     else if (choice === 'kill') api.remove(props.params?.sessionId || props.api.id).catch((e) => alert(`종료하지 못했습니다: ${e.message}`));
   };
+  if (isPreview(props.api.id)) return <DockviewDefaultTab {...props} />; // 미리보기 탭: 이름 변경·종료 확인 없음
   if (!editing) return <DockviewDefaultTab {...props} onDoubleClick={start} closeActionOverride={askClose} title="더블클릭: 이름 변경" />;
   return (
     <div className="dv-default-tab tab-rename" onMouseDown={(e) => e.stopPropagation()} onDragStart={(e) => e.preventDefault()}>
@@ -305,6 +320,23 @@ export default function App() {
     openSession(s.id, where);
   }, [openSession]);
   focusRef.current = createSession;
+
+  // 웹 미리보기 열기: 같은 포트 패널이 있으면 그걸 보이고, 없으면 오른쪽에 분할(휴대폰은 탭으로).
+  // 미리보기 출처 하나에 쿠키도 하나라서 브라우저당 대상은 하나 → 다른 포트 미리보기는 그 자리에서 바꾼다
+  const openPreview = useCallback(({ target = 'auto', port, path = '/' }) => {
+    if (!dock || !port) return;
+    const id = `preview:${port}`;
+    const existing = dock.getPanel(id);
+    if (existing) { existing.api.setActive(); return; }
+    const old = dock.panels.find((p) => isPreview(p.id));
+    const mobile = window.innerWidth <= 720;
+    let position = dock.activeGroup ? { referenceGroup: dock.activeGroup, direction: mobile ? 'within' : 'right' } : undefined;
+    if (old) { position = { referenceGroup: old.group, direction: 'within' }; }
+    dock.addPanel({ id, component: 'preview', title: `미리보기 :${port}`, params: { target, port, path }, renderer: 'always', position });
+    old?.api.close();
+  }, [dock]);
+  previewHost.open = openPreview;
+  const preview = usePreviewInfo();
   swipeHost.open = (id, focus) => {
     openSession(id);
     if (focus) requestAnimationFrame(() => terminals.get(id)?.focus());
@@ -357,6 +389,11 @@ export default function App() {
         p.prompt().catch(() => {});
       }) });
     }
+    if (preview.enabled) {
+      for (const p of preview.ports || []) {
+        list.push({ id: `pv-${p.port}`, label: `미리보기 열기: localhost:${p.port}`, hint: '내 터미널에서 실행 중인 개발 서버', keywords: 'preview 미리보기 web port 웹', run: done(() => openPreview(p)) });
+      }
+    }
     for (const s of sessionsRef.current) {
       if (s.id === activeId) continue;
       list.push({ id: `open-${s.id}`, label: `터미널로 이동: ${s.name}`, hint: s.cwd, keywords: 'open switch terminal', run: done(() => openSession(s.id)) });
@@ -389,7 +426,8 @@ export default function App() {
       const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null');
       if (saved) {
         dock.fromJSON(saved);
-        for (const p of [...dock.panels]) if (!ids.has(p.id)) p.api.close();
+        for (const p of [...dock.panels]) if (!ids.has(p.id) && !isPreview(p.id)) p.api.close();
+        for (const p of dock.panels.filter((x) => isPreview(x.id)).slice(1)) p.api.close(); // 미리보기는 하나만
       }
     } catch { dock.clear(); }
     restored.current = true;
@@ -401,6 +439,7 @@ export default function App() {
     if (!dock || !sessions || !restored.current) return;
     const byId = new Map(sessions.map((s) => [s.id, s]));
     for (const p of [...dock.panels]) {
+      if (isPreview(p.id)) continue;
       const s = byId.get(p.id);
       if (!s) p.api.close();
       else if (p.title !== s.name) p.api.setTitle(s.name);
@@ -441,6 +480,8 @@ export default function App() {
           if (ok === 'kill') api.remove(id).catch((e) => alert(`종료하지 못했습니다: ${e.message}`));
         }}
         onClose={() => setSidebarOpen(false)}
+        preview={preview}
+        onOpenPreview={(p) => { openPreview(p); if (window.innerWidth <= 720) setSidebarOpen(false); }}
       />
       {sidebarOpen && <div className="sb-backdrop" onClick={() => setSidebarOpen(false)} />}
       <main className="main">

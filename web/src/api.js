@@ -59,6 +59,9 @@ export const api = {
     return d;
   },
   removeBackground: () => req('DELETE', 'api/settings/background'),
+  // 웹 미리보기: 켜짐 여부·내가 연 포트 / 진입 URL 발급(60초·1회용)
+  previewInfo: () => req('GET', 'api/preview', undefined, { cache: 'no-store' }),
+  previewOpen: (target, port, path) => req('POST', 'api/preview', { target, port, path }),
 };
 
 // 최근 사용한 작업 폴더(빠른 선택용)

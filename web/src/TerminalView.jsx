@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { previewHost, previewInfo, localTarget } from './PreviewView.jsx';
 import { wsUrl } from './api.js';
 import KeyBar, { useKeybar, ctrlChar, QuickBar } from './KeyBar.jsx';
 import { addRecent, commandAtCursor } from './recent.js';
@@ -51,9 +52,15 @@ function PasteConfirm({ text, onOk, onCancel }) {
 // 열린 터미널 화면들: 세션 id → { openSearch, input(text), focus }. 명령 팔레트가 활성 터미널을 다룰 때 쓴다.
 export const terminals = new Map();
 
-// 링크 열기: http(s)만, 새 탭에서(이 창을 건드리지 못하게 noopener)
+// 링크 열기: http(s)만, 새 탭에서(이 창을 건드리지 못하게 noopener).
+// 웹 미리보기가 켜져 있으면 localhost:<포트> 링크는 오른쪽 미리보기로 연다(Ctrl/⌘+클릭은 지금처럼 새 탭)
 const openLink = (e, uri) => {
   if (!/^https?:\/\//i.test(uri)) return;
+  const local = localTarget(uri);
+  if (local && previewInfo().enabled && previewHost.open && !(e?.ctrlKey || e?.metaKey)) {
+    previewHost.open({ target: 'auto', ...local });
+    return;
+  }
   window.open(uri, '_blank', 'noopener,noreferrer');
 };
 

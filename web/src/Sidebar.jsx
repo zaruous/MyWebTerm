@@ -142,7 +142,7 @@ function Item({ s, active, open, busy, now, dragMime, drop, dragging, onOpen, on
   );
 }
 
-export default function Sidebar({ sessions, activity, online, activeId, openIds, dragMime, onOpen, onCreate, onCreateAt, onRename, onKill, onClose, onSettings, user, onLogout }) {
+export default function Sidebar({ sessions, activity, online, activeId, openIds, dragMime, onOpen, onCreate, onCreateAt, onRename, onKill, onClose, onSettings, user, onLogout, preview, onOpenPreview }) {
   const [now, setNow] = useState(Date.now());
   const [q, setQ] = useState('');
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 2000); return () => clearInterval(t); }, []);
@@ -227,6 +227,22 @@ export default function Sidebar({ sessions, activity, online, activeId, openIds,
           />
         ))}
       </ul>
+
+      {preview?.enabled && (
+        <>
+          <div className="sb-section" title="내 터미널에서 띄운 개발 서버(열린 포트). 누르면 오른쪽에 미리보기">미리보기 <span className="count">{preview.ports?.length || ''}</span></div>
+          <ul className="list pv-list">
+            {!preview.ports?.length && <li className="empty">열린 포트가 없습니다 (npm run dev 등)</li>}
+            {preview.ports?.map((p) => (
+              <li key={p.port}>
+                <button className={`pv-item ${openIds.includes(`preview:${p.port}`) ? 'open' : ''}`} onClick={() => onOpenPreview(p)} title={`localhost:${p.port} 미리보기`}>
+                  <span className="dot" /><span className="port">:{p.port}</span><span className="tag">터미널</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <footer className="sb-foot">
         <span className={`conn ${online ? 'on' : 'off'}`} title={online ? '서버 연결됨' : '서버 연결 끊김'} />
