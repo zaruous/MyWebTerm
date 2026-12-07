@@ -16,7 +16,8 @@ import { execFile } from 'node:child_process';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const env = process.env;
-const COOKIE = 'wxp';
+// 미리보기 쿠키 이름: https 면 __Host- 접두사(같은 사이트의 다른 호스트가 Domain 쿠키로 덮지 못하게)
+const cookieName = () => (cfg?.secure ? '__Host-wxp' : 'wxp');
 const TOKEN_MS = 60_000;
 const COOKIE_S = 12 * 3600;
 const RESERVED = '/__wxp/';
@@ -239,7 +240,7 @@ function cookies(req) {
   return out;
 }
 function stripCookies(header) {
-  const keep = String(header || '').split(';').map((s) => s.trim()).filter((s) => s && !/^(wxp|webxterm_sid|webxterm_oauth)=/.test(s));
+  const keep = String(header || '').split(';').map((s) => s.trim()).filter((s) => s && !/^(?:__Host-)?(?:wxp|webxterm_sid|webxterm_oauth)=/.test(s));
   return keep.length ? keep.join('; ') : null;
 }
 function frameAncestors() {
@@ -265,7 +266,7 @@ function sendPage(res, status, title, body) {
 
 // 쿠키 확인: 서명·만료·로그인 세션 살아 있음·(컨테이너면) 포트 주인. 통과하면 { host, port }
 async function authorize(req, sessionAlive) {
-  const c = open(cookies(req)[COOKIE]);
+  const c = open(cookies(req)[cookieName()]);
   if (!c || c.k !== 'cookie' || !(c.exp > Date.now())) return { status: 401 };
   if (c.s && !sessionAlive(c.s)) return { status: 401 };
   if (c.t === 'container') {
@@ -329,7 +330,7 @@ function enter(req, res, url) {
   // iframe(다른 출처) 안에서 쓰는 쿠키: https 면 SameSite=None + Partitioned(CHIPS), http(로컬 개발)면 Lax(같은 사이트 루프백)
   const attrs = cfg.secure ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax';
   res.writeHead(302, pageHeaders({
-    'Set-Cookie': `${COOKIE}=${c}; Path=/; HttpOnly; ${attrs}; Max-Age=${COOKIE_S}`,
+    'Set-Cookie': `${cookieName()}=${c}; Path=/; HttpOnly; ${attrs}; Max-Age=${COOKIE_S}`,
     Location: t.path || '/',
   }));
   res.end();
