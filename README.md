@@ -130,6 +130,21 @@ Funnel 을 켜므로 **인터넷에 공개**되며, GitLab 로그인(`WEBXTERM_A
 컨테이너는 `restart: unless-stopped` 라 Docker 가 켜지면 같이 뜬다. webxterm 은 PC 로그인 시 자동 실행을 따로 걸어야 한다.
 끄기: `docker compose -f deploy/tailscale/compose.yaml down` (Funnel 공개도 함께 꺼짐).
 
+### 웹 미리보기 (현재 운영에서는 꺼 둠)
+
+웹 미리보기 코드는 배포돼 있지만, 미리보기를 공개할 Tailscale 장치를 붙이지 않아 꺼진 상태다(2026-12-08).
+
+- **왜 장치를 하나 더 붙이나**: 미리보기 iframe 에는 개발 서버 페이지가 그대로 뜨고, 그 스크립트는 webxterm 이 통제하지 못한다.
+  webxterm 과 같은 출처면 세션 쿠키로 터미널 WebSocket 에 붙을 수 있으므로, 미리보기는 반드시 **다른 호스트 이름**(`webxterm-preview.<tailnet>.ts.net`)으로 둔다.
+  Tailscale 은 호스트 이름 하나가 장치 하나라서 `tailscale-preview` 장치가 따로 필요하다.
+- **같은 장치의 다른 포트(8443 등)는 쓰지 않는다**: 쿠키는 포트를 구분하지 않아 미리보기 페이지가 webxterm 세션 쿠키를 덮어쓸 수 있다.
+- **켜는 방법** (인증 키 없이도 된다)
+  1. `deploy/secrets/webxterm.env` 에 `WEBXTERM_PREVIEW_URL=https://webxterm-preview.<tailnet>.ts.net`
+  2. `docker compose -f deploy/docker/compose.yaml --env-file deploy/docker/.env --profile preview up -d`
+  3. `TS_PREVIEW_AUTHKEY` 를 비워 두면 `docker logs webxterm-preview-tailscale` 에 로그인 URL 이 나온다 → 한 번 열어 승인(상태는 볼륨에 남음). 키를 쓰려면 `deploy/docker/.env` 에 `TS_PREVIEW_AUTHKEY` 를 넣는다.
+  4. `docker logs webxterm` 에 `[preview] listening on …:7682` 확인
+- 자세한 절차·끄기: `docs/03.운영/운영-가이드.md`
+
 ## 배포 (systemd 사용자 서비스 + nginx)
 
 서버 준비(한 번):
