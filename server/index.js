@@ -17,11 +17,12 @@ const PORT = Number(process.env.PORT || 7681);
 const HOST = process.env.HOST || '127.0.0.1';
 // 세션 수·스크롤백: 숫자가 아니거나 범위 밖이면 시작 거부(조용히 기본값으로 바꾸지 않는다).
 // 세션 하나가 스크롤백을 꽉 채우면 160칸 기준 약 3.5KB/줄(10000줄 ≈ 35MB)의 서버 메모리를 쓴다.
-let MAX_SESSIONS, SCROLLBACK;
+let MAX_SESSIONS, SCROLLBACK, TALL_ROWS;
 let setupError = null; // 필수 설정 누락·잘못된 값 → 설정 안내 모드
 try {
   MAX_SESSIONS = intEnv('WEBXTERM_MAX_SESSIONS', 1, 200, 30);
   SCROLLBACK = intEnv('WEBXTERM_SCROLLBACK', 1000, 100000, 10000);
+  TALL_ROWS = intEnv('WEBXTERM_TALL_ROWS', 0, 500, 100); // 터미널 높이 하한(0 = 보이는 줄 수 그대로)
   if (initAccounts()) console.log(`[shell] 터미널 셸 계정: ${describeAccounts()}`); // WEBXTERM_SHELL_USER
 } catch (e) { setupError = e; }
 const MAX_SNAPSHOT_LINES = SCROLLBACK;
@@ -41,7 +42,7 @@ if (setupError) {
   await new Promise(() => {});
 }
 
-const manager = new SessionManager({ scrollback: SCROLLBACK, maxSessions: MAX_SESSIONS });
+const manager = new SessionManager({ scrollback: SCROLLBACK, maxSessions: MAX_SESSIONS, tallRows: TALL_ROWS });
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
