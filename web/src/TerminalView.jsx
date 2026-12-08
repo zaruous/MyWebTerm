@@ -227,6 +227,7 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
         serverTotal = m.total || 0;
         // 다시 그리는 동안(맨 아래로 튀는 순간)은 화면을 숨긴다
         if (kind === 'history') hostRef.current?.classList.add('reloading');
+        if (kind !== 'history') follow = true; // 처음 붙기·재동기화: 내용이 있는 아래쪽부터
         term.reset();
         term.options.scrollback = m.lines + LIVE_MARGIN;
         applySize(m.cols, m.rows); // 직렬화된 크기 그대로 다시 그린다
@@ -329,6 +330,13 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
     const resSub = search.onDidChangeResults((r) => {
       results = { index: r.resultIndex, count: r.resultCount };
       for (const f of resultSubs) f(results);
+      // 찾은 줄이 숨긴 줄(보이는 창 밖의 화면 부분)에 있으면 xterm 은 이미 보인다고 여기므로 창을 옮긴다
+      requestAnimationFrame(() => {
+        const p = term.getSelectionPosition();
+        if (!p || !atBottom()) return;
+        const row = p.start.y - term.buffer.active.viewportY;
+        if (row < off || row >= off + visRows()) { follow = false; setOff(row - (visRows() >> 1)); }
+      });
     });
     const sopts = (cs, incremental) => ({ caseSensitive: cs, incremental, decorations: SEARCH_DECO });
     searchApiRef.current = {
@@ -383,6 +391,7 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
       if (!d || !d.cols || !d.rows || !isFinite(d.cols) || !isFinite(d.rows)) return;
       want = { cols: d.cols, rows: d.rows };
       if (!srv) applySize(want.cols, want.rows); // 서버 크기를 받기 전엔 우선 내 크기로
+      refreshView(); // 보이는 줄 수가 바뀌었을 수 있다(휴대폰 키보드 등 — 서버 터미널 크기는 그대로)
       const size = `${want.cols}x${want.rows}`;
       if (size !== lastSize) { lastSize = size; send({ t: 'resize', ...want }); }
     };
@@ -414,18 +423,33 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
         try { const c = commandAtCursor(term); if (c) addRecent(c); } catch {}
       }
       send({ t: 'in', d: applyMods(d) });
+      if (!follow) { follow = true; requestAnimationFrame(refreshView); } // 입력하면 xterm 처럼 맨 아래(커서)로
     });
     const binSub = term.onBinary((d) => send({ t: 'in', d }));
     const scrollSub = term.onScroll((y) => {
+      if (y < term.buffer.active.baseY) { follow = false; if (off) setOff(0); } // 스크롤백을 보는 중: 화면 맨 윗줄부터 이어진다
       if (y === 0 && term.buffer.active.type === 'normal') {
         if (hasMore) loadMore(); else setAtTop(scrollbackLen() > 0);
       } else setAtTop(false);
     });
     // 이미 최상단에 있을 때 휠을 더 올리면 onScroll 이 안 오므로 직접 감지
     // 불러오는 동안의 휠은 버린다(다시 그린 뒤 위치 복원이 어긋나지 않도록)
+    let wheelAcc = 0;
     const onWheel = (e) => {
       if (pendingKind === 'history') { e.preventDefault(); e.stopPropagation(); return; }
-      if (e.deltaY < 0 && term.buffer.active.viewportY === 0) loadMore();
+      // 숨긴 줄(보이는 창 위·아래)이 남아 있으면 xterm 대신 창을 움직인다
+      const b = term.buffer.active;
+      if (b.type === 'normal' && term.modes.mouseTrackingMode === 'none' && atBottom() && (e.deltaY < 0 ? off > 0 : e.deltaY > 0 && off < autoOff())) {
+        e.preventDefault(); e.stopPropagation();
+        const h = cellH();
+        wheelAcc += e.deltaMode === 1 ? e.deltaY * h : e.deltaMode === 2 ? e.deltaY * visRows() * h : e.deltaY;
+        const lines = Math.trunc(wheelAcc / h);
+        // 한 번에 최대 3줄: 스크롤백 구간(xterm 휠 처리)과 같은 속도로
+        if (lines) { wheelAcc = 0; scrollView(-Math.max(-3, Math.min(3, lines))); }
+        return;
+      }
+      wheelAcc = 0;
+      if (e.deltaY < 0 && b.viewportY === 0) loadMore();
     };
     hostRef.current.addEventListener('wheel', onWheel, { passive: false, capture: true });
     // 터치 스크롤: xterm 은 손가락 끌기를 스크롤로 바꿔 주지 않으므로 줄 단위 휠 이벤트로 바꿔 넘긴다.
@@ -464,6 +488,43 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
       const s = term.element?.querySelector('.xterm-screen');
       return (s && term.rows && s.clientHeight / term.rows) || 16;
     };
+    // ---- 보이는 창: 서버 터미널이 보이는 줄 수보다 클 때 ----
+    // 서버는 터미널을 보이는 줄 수보다 크게 잡는다(WEBXTERM_TALL_ROWS). 긴 답도 '화면 안'에 있어야 크기가 바뀔 때
+    // Claude Code 가 지우고 다시 그릴 수 있기 때문이다(#3). 화면 전체를 그리되 위쪽 off 줄을 위로 밀어 숨기고,
+    // 평소(follow)에는 내용(커서·마지막 글자)이 있는 아래쪽을 따라간다. 위로 스크롤하면 숨긴 줄부터 보이고, 그다음 스크롤백.
+    let off = 0, follow = true;
+    const visRows = () => Math.min(term.rows, want?.rows || term.rows);
+    const maxOff = () => Math.max(0, term.rows - visRows());
+    const atBottom = () => term.buffer.active.viewportY === term.buffer.active.baseY;
+    // 내용이 있는 마지막 줄(화면 기준) + 1. 커서 아래에 그린 줄(Claude Code 입력칸 아래 안내 등)도 넣는다
+    const contentBottom = () => {
+      const b = term.buffer.active;
+      for (let y = term.rows - 1; y > b.cursorY; y--) if (b.getLine(b.baseY + y)?.translateToString(true).trim()) return y + 1;
+      return b.cursorY + 1;
+    };
+    const autoOff = () => Math.max(0, Math.min(maxOff(), contentBottom() - visRows()));
+    const setOff = (n) => {
+      off = Math.max(0, Math.min(maxOff(), n));
+      if (term.element) term.element.style.transform = off ? `translateY(${-off * cellH()}px)` : '';
+    };
+    const refreshView = () => setOff(follow && atBottom() ? autoOff() : atBottom() ? off : 0);
+    // 위(+)·아래(-)로 lines 줄 스크롤: 위로는 숨긴 줄 → 스크롤백(맨 위면 더 불러오기), 아래로는 스크롤백 → 숨긴 줄 → 따라가기.
+    // 일반 버퍼이고 마우스 모드가 아닐 때만 부른다.
+    const scrollView = (lines) => {
+      const b = term.buffer.active;
+      if (lines > 0) {
+        if (atBottom() && off > 0) { const k = Math.min(lines, off); follow = false; setOff(off - k); lines -= k; }
+        if (lines > 0) { if (b.viewportY === 0) loadMore(); else term.scrollLines(-lines); }
+      } else if (lines < 0) {
+        let n = -lines;
+        if (!atBottom()) { const k = Math.min(n, b.baseY - b.viewportY); term.scrollLines(k); n -= k; }
+        if (n > 0 && atBottom()) { const a = autoOff(); setOff(Math.min(a, off + n)); if (off >= a) follow = true; }
+      }
+    };
+    const viewSubs = [term.onWriteParsed(refreshView), term.onResize(refreshView)];
+    // 숨긴 줄에 있는 입력칸에 포커스가 가면 브라우저가 term-host 자체를 스크롤하므로 되돌린다(창 위치는 off 로만)
+    const onHostScroll = () => { const h = hostRef.current; if (h?.scrollTop) h.scrollTop = 0; };
+    hostRef.current.addEventListener('scroll', onHostScroll);
     const wheelBy = (px) => {
       touch.acc += px;
       const lines = Math.trunc(touch.acc / cellH());
@@ -472,8 +533,7 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
       if (pendingKind === 'history') return; // 불러오는 동안은 멈춘다(휠과 같게)
       // 일반 스크롤백: xterm 이 합성 휠로는 스크롤하지 않으므로 직접 움직인다
       if (term.buffer.active.type === 'normal' && term.modes.mouseTrackingMode === 'none') {
-        if (lines > 0 && term.buffer.active.viewportY === 0) loadMore();
-        else term.scrollLines(-lines);
+        scrollView(lines);
         return;
       }
       // 전체 화면 앱(alternate 버퍼)·마우스 모드: xterm 의 휠 처리(화살표 키·마우스 보고)에 맡긴다
@@ -522,9 +582,12 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
     const edgeScroll = () => {
       const p = sel.last, screen = term.element?.querySelector('.xterm-screen');
       if (!sel.on || !p || !screen) return;
-      const r = screen.getBoundingClientRect(), h = cellH();
-      const d = p.y < r.top + h ? -1 : p.y > r.bottom - h ? 1 : 0;
-      if (d) { term.scrollLines(d); extendTo(p.x, p.y); }
+      // 보이는 부분(숨긴 줄 제외)의 위·아래 끝
+      const r = screen.getBoundingClientRect(), v = hostRef.current?.getBoundingClientRect() || r, h = cellH();
+      const top = Math.max(r.top, v.top), bottom = Math.min(r.bottom, v.bottom);
+      const d = p.y < top + h ? -1 : p.y > bottom - h ? 1 : 0;
+      if (d < 0 && !off && !term.buffer.active.viewportY) return; // 맨 위: 더 불러오면 다시 그려져 고른 범위가 풀린다
+      if (d) { scrollView(-d); extendTo(p.x, p.y); }
     };
     const startSelect = () => {
       sel.timer = 0;
@@ -769,6 +832,8 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
       terminals.delete(sessionId);
       searchApiRef.current = null;
       dataSub.dispose(); binSub.dispose(); scrollSub.dispose();
+      for (const s of viewSubs) s.dispose();
+      el?.removeEventListener('scroll', onHostScroll);
       ws?.close();
       sendRef.current = null;
       termRef.current = null;

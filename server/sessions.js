@@ -83,7 +83,7 @@ export async function resolveCwd(cwd, account, timeoutMs = CWD_TIMEOUT_MS) {
 }
 
 class Session extends EventEmitter {
-  constructor({ name, cwd, cols = 120, rows = 30, shell, args, scrollback, account }) {
+  constructor({ name, cwd, cols = 120, rows = 30, shell, args, scrollback, account, tallRows = 0 }) {
     super();
     this.id = randomUUID();
     this.owner = account?.key ?? 'local'; // 이 터미널의 주인(목록·열기·이름 변경·종료는 주인만)
@@ -96,6 +96,10 @@ class Session extends EventEmitter {
     this.exitCode = null;
     this.clients = new Set();
     this.sizeOwner = null; // 터미널 크기를 정하는 화면(마지막으로 조작한 쪽)
+    // 보이는 줄 수보다 크게 잡는 터미널 높이(0 = 끔). 긴 답도 '화면 안'에 있게 해서 크기가 바뀌어도 Claude Code 가
+    // 다시 그릴 때 지울 수 있게 한다(#3). 화면은 그중 내용이 있는 아래쪽만 보여 주고 위쪽은 스크롤로 본다.
+    this.tallRows = tallRows;
+    rows = Math.max(rows, tallRows);
 
     this.term = new Terminal({ cols, rows, scrollback, allowProposedApi: true });
     this.serializer = new SerializeAddon();
@@ -103,6 +107,11 @@ class Session extends EventEmitter {
     this.lastMeta = 0;
     this.metaTimer = null;
     this.term.onTitleChange((t) => { this.title = t; this.emitMetaThrottled(); });
+    // 전체 화면 앱(vim·less·htop 등, alternate 버퍼)은 화면 전체에 그리므로 보이는 크기로 줄였다가, 나오면 다시 키운다.
+    // 출력 처리 중에 불리므로 크기 변경은 그 뒤로 미룬다.
+    this.term.buffer.onBufferChange((b) => {
+      if (this.tallRows) setTimeout(() => this.fitOwner(b.type === 'alternate' ? '전체 화면 앱 시작' : '전체 화면 앱 끝'));
+    });
 
     this.backlog = 0; // 헤드리스가 아직 처리하지 못한 글자 수
     this.paused = false;
@@ -202,11 +211,19 @@ class Session extends EventEmitter {
     for (const c of this.clients) c.size?.(this.cols, this.rows, c === this.sizeOwner);
   }
 
+  // 크기 주인 화면이 원하는 크기에 맞춘다. 높이는 tallRows 만큼 넉넉하게(전체 화면 앱이 떠 있으면 보이는 그대로).
+  fitOwner(reason) {
+    const w = this.sizeOwner?.want;
+    if (!w || this.killed) return;
+    const alt = this.term.buffer.active.type === 'alternate';
+    this.resize(w.cols, alt ? w.rows : Math.max(w.rows, this.tallRows), reason);
+  }
+
   // 화면이 원하는 크기(자기 영역에 맞는 칸 수)를 알린다. 주인이 없으면 주인이 된다.
   setWant(client, cols, rows) {
     client.want = { cols, rows };
     if (!this.clients.has(this.sizeOwner)) { this.sizeOwner = client; this.announceSize(); }
-    if (this.sizeOwner === client) this.resize(cols, rows, '화면 크기 변경');
+    if (this.sizeOwner === client) this.fitOwner('화면 크기 변경');
   }
 
   // 사용자가 이 화면을 조작했다 → 크기 주인으로
@@ -214,7 +231,7 @@ class Session extends EventEmitter {
     if (this.sizeOwner === client || !this.clients.has(client)) return;
     this.sizeOwner = client;
     this.announceSize();
-    if (client.want) this.resize(client.want.cols, client.want.rows, '다른 화면이 크기 가져감');
+    this.fitOwner('다른 화면이 크기 가져감');
   }
 
   // 화면이 떨어졌다. 주인이었으면 남은 화면 중 마지막으로 조작한 쪽에 넘긴다.
@@ -225,7 +242,7 @@ class Session extends EventEmitter {
     for (const c of this.clients) if (c.want && (!next || (c.active || 0) > (next.active || 0))) next = c;
     this.sizeOwner = next;
     this.announceSize();
-    if (next) this.resize(next.want.cols, next.want.rows, '크기 주인 화면이 떠남');
+    this.fitOwner('크기 주인 화면이 떠남');
   }
 
   /**
@@ -267,6 +284,7 @@ class Session extends EventEmitter {
   }
 
   kill() {
+    this.killed = true;
     clearTimeout(this.flushTimer);
     clearTimeout(this.metaTimer);
     if (!this.exited) { try { this.pty.kill(); } catch {} }
@@ -275,12 +293,13 @@ class Session extends EventEmitter {
 }
 
 export class SessionManager extends EventEmitter {
-  constructor({ scrollback = 10000, maxSessions = 30 } = {}) {
+  constructor({ scrollback = 10000, maxSessions = 30, tallRows = 0 } = {}) {
     super();
     this.sessions = new Map();
     this.counters = new Map(); // 주인별 '터미널 N' 번호
     this.scrollback = scrollback;
     this.maxSessions = maxSessions; // 서버 전체 상한
+    this.tallRows = tallRows; // 터미널 높이 하한(보이는 줄 수보다 크게, Session 참고)
     this.creating = new Map(); // 주인별 cwd 확인 대기 중인 생성 요청(동시 요청이 상한을 넘지 않도록 자리 예약)
   }
 
@@ -310,7 +329,7 @@ export class SessionManager extends EventEmitter {
     try { cwd = await resolveCwd(opts.cwd, opts.account); } finally { this.creating.set(owner, (this.creating.get(owner) || 1) - 1); }
     const no = (this.counters.get(owner) || 0) + 1;
     this.counters.set(owner, no);
-    const s = new Session({ ...opts, cwd, scrollback: this.scrollback, name: opts.name?.trim() || `터미널 ${no}` });
+    const s = new Session({ ...opts, cwd, scrollback: this.scrollback, tallRows: this.tallRows, name: opts.name?.trim() || `터미널 ${no}` });
     this.sessions.set(s.id, s);
     // 활동(출력)마다 목록을 알리면 과하므로 meta 변경만 알린다
     s.on('meta', () => this.notify('update', s));
