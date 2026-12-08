@@ -180,10 +180,17 @@ class Session extends EventEmitter {
 
   write(data) { if (!this.exited) this.pty.write(data); }
 
-  resize(cols, rows) {
+  /**
+   * 터미널 크기를 바꾼다. 크기가 바뀌면 Claude Code 는 화면에 남은 마지막 답 전체를 새 폭으로 다시 그리는데,
+   * 답이 화면보다 길면 이미 위쪽 기록으로 올라간 예전 모양은 지울 수 없어 중복으로 남는다(#3, 실제 Claude Code 로 재현).
+   * 그래서 언제·무엇 때문에 크기가 바뀌었는지 로그로 남긴다(중복이 보인 시각과 맞춰 원인 확인).
+   */
+  resize(cols, rows, reason = '') {
     cols = Math.max(2, Math.min(1000, cols | 0));
     rows = Math.max(2, Math.min(500, rows | 0));
     if (cols === this.cols && rows === this.rows) return;
+    if (this.sized) console.log(`[session ${this.id.slice(0, 8)}] 크기 ${this.cols}x${this.rows} → ${cols}x${rows}${reason ? ` (${reason})` : ''}`);
+    this.sized = true; // 첫 크기 지정(화면이 처음 붙을 때)은 로그에서 뺀다
     this.term.resize(cols, rows);
     if (!this.exited) this.pty.resize(cols, rows);
     this.announceSize();
@@ -199,7 +206,7 @@ class Session extends EventEmitter {
   setWant(client, cols, rows) {
     client.want = { cols, rows };
     if (!this.clients.has(this.sizeOwner)) { this.sizeOwner = client; this.announceSize(); }
-    if (this.sizeOwner === client) this.resize(cols, rows);
+    if (this.sizeOwner === client) this.resize(cols, rows, '화면 크기 변경');
   }
 
   // 사용자가 이 화면을 조작했다 → 크기 주인으로
@@ -207,7 +214,7 @@ class Session extends EventEmitter {
     if (this.sizeOwner === client || !this.clients.has(client)) return;
     this.sizeOwner = client;
     this.announceSize();
-    if (client.want) this.resize(client.want.cols, client.want.rows);
+    if (client.want) this.resize(client.want.cols, client.want.rows, '다른 화면이 크기 가져감');
   }
 
   // 화면이 떨어졌다. 주인이었으면 남은 화면 중 마지막으로 조작한 쪽에 넘긴다.
@@ -218,7 +225,7 @@ class Session extends EventEmitter {
     for (const c of this.clients) if (c.want && (!next || (c.active || 0) > (next.active || 0))) next = c;
     this.sizeOwner = next;
     this.announceSize();
-    if (next) this.resize(next.want.cols, next.want.rows);
+    if (next) this.resize(next.want.cols, next.want.rows, '크기 주인 화면이 떠남');
   }
 
   /**
