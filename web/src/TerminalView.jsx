@@ -653,6 +653,8 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
         return;
       }
       const dy = p.clientY - touch.y;
+      // 밀기로 넘어가기 전(12px 미만)의 가로 움직임도 막는다. 첫 touchmove 를 놓아 두면 브라우저가 앞·뒤로 가기 제스처로 가져간다(#8)
+      if (!touch.moving && swipeRef.current && getSettings().swipeSwitch && Math.abs(p.clientX - touch.x0) > Math.abs(p.clientY - touch.y0)) e.preventDefault();
       if (!touch.moving && Math.abs(dy) < 8 && Math.abs(p.clientX - touch.x) < 8) return; // 탭(키보드 열기)과 구분
       clearTimeout(sel.timer); sel.timer = 0; // 움직였으면 길게 누르기가 아니라 스크롤
       const dx0 = p.clientX - touch.x0, dy0 = p.clientY - touch.y0;

@@ -341,6 +341,28 @@ export default function App() {
     openSession(id);
     if (focus) requestAnimationFrame(() => terminals.get(id)?.focus());
   };
+  // 휴대폰 뒤로 가기(가장자리 밀기·시스템 제스처·뒤로 버튼)는 페이지가 막을 수 없으므로(#8) 히스토리에 한 칸을 깔아 두고
+  // popstate 가 오면 페이지를 떠나는 대신 이전 터미널로 바꾼다. 첫 터미널이면 다시 깔지 않아 한 번 더 뒤로 가면 나간다.
+  useEffect(() => {
+    if (!window.matchMedia?.('(pointer: coarse)').matches) return undefined;
+    const GUARD = 'webxterm-back';
+    const arm = () => { if (history.state?.[GUARD] !== true) history.pushState({ ...history.state, [GUARD]: true }, ''); };
+    const onPop = () => {
+      if (!getSettings().swipeSwitch) return;
+      const prev = activeIdRef.current && swipeHost.target(activeIdRef.current, -1);
+      if (!prev) return;
+      arm();
+      swipeHost.open(prev.id, false);
+    };
+    // 사용자 조작 없이 넣은 항목은 브라우저가 건너뛸 수 있으므로(Chrome) 첫 터치 뒤에 깐다
+    const onFirst = () => { if (getSettings().swipeSwitch) arm(); };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('pointerdown', onFirst, { capture: true });
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('pointerdown', onFirst, { capture: true });
+    };
+  }, []);
   pickRef.current = (where = {}) => setPicker({ where, cwd: where.group ? groupCwd(where.group) : undefined });
 
   // 단축키: Ctrl+Shift+P 명령 팔레트, Ctrl+Shift+F 활성 터미널에서 찾기 (터미널보다 먼저 가로챈다)
