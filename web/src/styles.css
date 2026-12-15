@@ -486,3 +486,23 @@ select.dlg-input { appearance: auto; }
 .pv-item .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: 0 0 7px; }
 .pv-item .port { font: 12.5px ui-monospace, Consolas, monospace; }
 .pv-item .tag { margin-left: auto; font-size: 10.5px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+
+/* 작업 완료 알림: 목록·탭의 점, 안내 막대 */
+.dot.bell { background: var(--amber); box-shadow: 0 0 0 3px #fbbf2433; }
+.dv-default-tab[data-bell]::before { content: ''; flex: 0 0 7px; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--amber); }
+.group-actions button[data-bell] { position: relative; }
+.group-actions button[data-bell]::after { content: ''; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.notice {
+  position: fixed; z-index: 60; left: 50%; top: calc(44px + env(safe-area-inset-top)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 4px; max-width: calc(100vw - 24px); padding: 4px 6px 4px 4px;
+  border: 1px solid #3a3a42; border-radius: 10px; background: var(--elev); box-shadow: 0 8px 28px #0009;
+}
+.notice-main {
+  display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 10px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text); font: inherit; cursor: pointer; text-align: left;
+}
+.notice-main:hover { background: var(--hover); }
+.notice-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.notice-main .dot { flex-shrink: 0; }
+.notice-main span:last-child { flex-shrink: 20; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notice .icon-btn { flex: 0 0 28px; font-size: 16px; }

@@ -85,7 +85,7 @@ function Item({ s, active, open, busy, now, dragMime, drop, dragging, onOpen, on
     press.current.ready = false; press.current.drag = false;
   };
   const commit = () => { setEditing(false); if (name.trim() && name !== s.name) onRename(s.id, name.trim()); };
-  const state = s.exited ? 'exited' : busy ? 'busy' : 'idle';
+  const state = s.bellAt ? 'bell' : s.exited ? 'exited' : busy ? 'busy' : 'idle';
 
   return (
     <li
@@ -114,7 +114,7 @@ function Item({ s, active, open, busy, now, dragMime, drop, dragging, onOpen, on
       onContextMenu={(e) => { if (press.current.timer || press.current.ready || press.current.drag) e.preventDefault(); }}
       title="클릭: 열기 · 더블클릭(휴대폰은 꾹 누르기): 이름 변경 · 목록 안에서 끌면 순서 변경(휴대폰은 꾹 누른 채 이동) · 터미널 영역으로 끌면 도킹"
     >
-      <span className={`dot ${state}`} />
+      <span className={`dot ${state}`} title={s.bellAt ? '작업이 끝났거나 확인을 기다립니다' : undefined} />
       <div className="item-body">
         {editing ? (
           <input

@@ -34,6 +34,8 @@ export const DEFAULTS = {
   bgDim: 30,
   termOpacity: 100,
   bgScope: 'terminal',
+  notifyBell: true, // 터미널 벨(작업 완료·확인 대기) 알림
+  notifySound: false, // 화면이 열려 있을 때 알림 소리
   commands: [], // 명령 팔레트에 등록한 명령 [{ name, cmd, run }] (run = 바로 실행, 아니면 입력만)
   sessionOrder: [], // 사이드 패널 터미널 순서(세션 id). 없는 터미널은 만든 순서로 뒤에 붙는다
 };

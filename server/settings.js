@@ -79,6 +79,8 @@ export const SCHEMA = {
   bgDim: int(0, 80, 30), // 이미지 위 덮개(테마 배경색) %
   termOpacity: int(0, 100, 100), // 터미널 배경색 불투명도 %
   bgScope: oneOf(['terminal', 'app'], 'terminal'),
+  notifyBell: bool(true), // 터미널 벨(작업 완료·확인 대기) 알림: 화면 표시와 푸시
+  notifySound: bool(false), // 화면이 열려 있을 때 알림 소리
   commands,
   sessionOrder,
 };
@@ -90,7 +92,7 @@ export function sanitize(obj) {
   return out;
 }
 
-const dataDir = () => path.resolve(process.env.WEBXTERM_DATA_DIR?.trim() || path.join(os.homedir(), '.config', 'webxterm'));
+export const dataDir = () => path.resolve(process.env.WEBXTERM_DATA_DIR?.trim() || path.join(os.homedir(), '.config', 'webxterm'));
 const settingsDir = () => path.join(dataDir(), 'settings');
 
 // 다른 서버 모듈(index.js)이 사용자 설정값을 읽을 때 쓴다. 키를 못 만들거나 읽기 실패면 기본값
@@ -149,7 +151,7 @@ async function receiveImage(req) {
 }
 
 // 임시 파일(0600)에 쓴 뒤 rename
-async function writeAtomic(file, data) {
+export async function writeAtomic(file, data) {
   const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     await fs.writeFile(tmp, data, { mode: 0o600, flag: 'wx' });
@@ -222,7 +224,7 @@ async function readJson(req) {
 
 // 같은 사용자의 동시 PUT 이 서로 덮어쓰지 않도록 키별로 순서대로 처리
 const queues = new Map();
-function serial(key, fn) {
+export function serial(key, fn) {
   const prev = queues.get(key) || Promise.resolve();
   const next = prev.catch(() => {}).then(fn);
   queues.set(key, next);
