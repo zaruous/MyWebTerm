@@ -111,7 +111,7 @@ function SearchBar({ api, onClose }) {
 }
 
 // 클립보드에 쓰기. 보안 연결(https·localhost)이 아니면 navigator.clipboard 가 없어 예전 방식으로
-async function copyText(text) {
+export async function copyText(text) {
   if (navigator.clipboard?.writeText && window.isSecureContext) return navigator.clipboard.writeText(text);
   const ta = document.createElement('textarea');
   ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';

@@ -8,3 +8,4 @@
 - 터미널은 주인(`ownerKey(user)`)별로 나뉜다. 목록·열기(WebSocket)·이름 변경·종료·폴더 선택은 항상 주인과 그 셸 계정(`accountFor`) 기준으로 확인한다.
 - SSH 서버 배포는 로컬 검증 후 사용자 승인 시에만 한다.
 - 기록은 기획·개발·운영·테스트로 나눈다: My Notions WEBXTERM 그룹(01.기획·02.개발·03.운영·04.테스트)과 `docs/` 가 같은 구조. 수정은 `docs/02.개발/날짜-제목.md` + My Notions 02.개발 > 00.주요 기능 의 하위 페이지(실측 스크린샷은 My Notions 에만).
+- 터미널 CLI(`cli/`)를 바꾸면 `cli/package.json` 의 version 을 올린다(CLI 업데이트 알림이 이 값으로 새 버전을 판단). CLI 는 의존성 없이 Node 22.4+ 내장 기능만 쓴다.

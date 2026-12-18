@@ -7,6 +7,7 @@ import { askConfirm, ConfirmHost } from './ConfirmDialog.jsx';
 import Sidebar from './Sidebar.jsx';
 import NewSessionDialog from './NewSessionDialog.jsx';
 import SettingsDialog from './SettingsDialog.jsx';
+import CliDialog from './CliDialog.jsx';
 import { loadSettings, getSettings, useSettings, bgActive, bgUrl, themeOf, withAlpha, orderSessions } from './settings.js';
 import { useKeybar, toggleKeybar } from './KeyBar.jsx';
 import { api, wsUrl, rememberCwd, checkAuth, logout } from './api.js';
@@ -267,6 +268,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 720);
   const [picker, setPicker] = useState(null); // 새 터미널 대화상자: { where, cwd } | null
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cliOpen, setCliOpen] = useState(false); // 터미널 CLI 다운로드 팝업
   const [paletteOpen, setPaletteOpen] = useState(false);
   paletteHost.open = (opts) => setPaletteOpen(opts?.edit ? opts : true); // { edit } = 명령 등록 양식으로 열기
   const activeIdRef = useRef(null);
@@ -403,6 +405,7 @@ export default function App() {
       { id: 'sidebar', label: sidebarOpen ? '목록 닫기' : '목록 열기', keywords: 'sidebar list', run: done(() => setSidebarOpen(!sidebarOpen)) },
       { id: 'keys', label: keys ? '화면 키 숨기기' : '화면 키 보이기', keywords: 'keybar keyboard', run: done(toggleKeybar) },
       { id: 'settings', label: '설정', keywords: 'settings preferences', run: done(() => setSettingsOpen(true)) },
+      { id: 'cli', label: '터미널 CLI 다운로드', keywords: 'cli download install 설치 다운로드 webxterm attach', run: done(() => setCliOpen(true)) },
     );
     if (install.prompt && !standalone()) {
       list.push({ id: 'install', label: '앱으로 설치 (홈 화면)', keywords: 'install pwa app home 설치', run: done(() => {
@@ -489,6 +492,7 @@ export default function App() {
         onOpen={(id) => { openSession(id); if (window.innerWidth <= 720) setSidebarOpen(false); }}
         onCreate={() => { quickNew(); if (window.innerWidth <= 720) setSidebarOpen(false); }}
         onSettings={() => setSettingsOpen(true)}
+        onDownload={() => setCliOpen(true)}
         onCreateAt={() => setPicker({ where: {} })}
         onRename={(id, name) => api.rename(id, name)}
         onKill={async (id) => {
@@ -526,6 +530,7 @@ export default function App() {
         />
       </main>
       {settingsOpen && <SettingsDialog me={me} onClose={() => setSettingsOpen(false)} onLogout={logout} />}
+      {cliOpen && <CliDialog onClose={() => setCliOpen(false)} />}
       {picker && (
         <NewSessionDialog
           initialCwd={picker.cwd}

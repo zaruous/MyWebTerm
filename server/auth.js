@@ -14,6 +14,7 @@ import path from 'node:path';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { authorizeUrl, exchangeAndFetchUser, randomToken } from './oauth.js';
+import { verifyCliToken, touchCliToken, bindTokenSocket } from './cli.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOGIN_FILES = [path.join(ROOT, 'dist', 'login.html'), path.join(ROOT, 'web', 'public', 'login.html')];
@@ -23,9 +24,12 @@ const LOGIN_FILES = [path.join(ROOT, 'dist', 'login.html'), path.join(ROOT, 'web
 // 하위 경로(/webxterm/)로 공개하면 Path=/ 가 아니라서 접두사 없이 쓴다.
 const SESSION_NAME = 'webxterm_sid';
 const OAUTH_NAME = 'webxterm_oauth';
+const NEXT_NAME = 'webxterm_next'; // 로그인 뒤 돌아갈 화면(CLI 승인 화면만)
 const cookieName = (name) => (cfg?.hostPrefix ? `__Host-${name}` : name);
 const sessionCookie = () => cookieName(SESSION_NAME);
 const oauthCookie = () => cookieName(OAUTH_NAME);
+const nextCookie = () => cookieName(NEXT_NAME);
+const NEXT_RE = /^cli\/authorize\?[A-Za-z0-9_.~%&=+-]{1,1000}$/;
 const OAUTH_TTL_S = 600;
 const env = process.env;
 
@@ -35,7 +39,7 @@ const usedStates = new Map(); // 사용한 OAuth state -> 만료 시각
 const MAX_USED_STATES = 10000;
 
 const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
-const clientIp = (req) => String(req.headers['x-real-ip'] || req.socket?.remoteAddress || '?');
+export const clientIp = (req) => String(req.headers['x-real-ip'] || req.socket?.remoteAddress || '?');
 const isLoopbackHost = (h) => {
   const s = String(h || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
   return s === 'localhost' || s === '::1' || /^127\.\d+\.\d+\.\d+$/.test(s);
@@ -212,6 +216,7 @@ export function allowFrame(origin) { frameSrc = origin; }
 
 // WebSocket 을 세션에 묶어 로그아웃/만료 시 함께 닫는다.
 export function bindSocket(user, ws) {
+  if (user?.tokenId) return bindTokenSocket(user.tokenId, ws); // CLI 토큰: 토큰 취소·만료 때 닫는다
   const s = user?.sid && sessions.get(user.sid);
   if (!s) return;
   s.sockets.add(ws);
@@ -244,14 +249,39 @@ export function commonHeaders() {
 //   - res 가 있으면(HTTP) 거부 응답(로그인 페이지 리다이렉트/401)을 직접 보낸다.
 //   - res 가 null 이면(WebSocket upgrade) 호출측이 401로 거절한다.
 export async function authenticate(req, res) {
-  if (cfg.mode === 'none') return { username: 'local', name: 'local', local: true };
-  if (cfg.mode === 'local') {
-    // 루프백 전용: 리버스 프록시를 거친 요청이나 DNS 리바인딩(비루프백 Host)은 거부
-    const proxied = req.headers['x-forwarded-for'] || req.headers['x-forwarded-host'] || req.headers.forwarded || req.headers['x-real-ip'];
-    let hostOk = false;
-    try { hostOk = isLoopbackHost(new URL(`http://${req.headers.host}`).hostname); } catch {}
-    if (!proxied && hostOk) return { username: 'local', name: 'local', local: true };
-    if (res) deny(res, 403, '인증이 설정되지 않은 로컬 모드에서는 루프백 직접 접속만 허용됩니다. GitLab OAuth 를 설정하세요.');
+  // CLI 토큰(Authorization: Bearer wxt_...). 쿠키보다 먼저 보고, 헤더가 있는데 틀리면 쿠키로 넘어가지 않는다
+  const auth = String(req.headers.authorization || '');
+  const bearer = () => {
+    const m = /^Bearer\s+(\S+)$/i.exec(auth);
+    return m && verifyCliToken(m[1]);
+  };
+  const local = { username: 'local', name: 'local', local: true };
+  if (cfg.mode === 'none' || cfg.mode === 'local') {
+    if (cfg.mode === 'local') {
+      // 루프백 전용: 리버스 프록시를 거친 요청이나 DNS 리바인딩(비루프백 Host)은 거부
+      const proxied = req.headers['x-forwarded-for'] || req.headers['x-forwarded-host'] || req.headers.forwarded || req.headers['x-real-ip'];
+      let hostOk = false;
+      try { hostOk = isLoopbackHost(new URL(`http://${req.headers.host}`).hostname); } catch {}
+      if (proxied || !hostOk) {
+        if (res) deny(res, 403, '인증이 설정되지 않은 로컬 모드에서는 루프백 직접 접속만 허용됩니다. GitLab OAuth 를 설정하세요.');
+        return null;
+      }
+    }
+    if (!auth) return local;
+    // 무인증 모드라도 CLI 토큰이 오면 확인한다(취소한 토큰이 그대로 통하지 않게, 로컬에서 토큰 흐름 검증용)
+    const t = bearer();
+    if (t?.user?.local) { touchCliToken(t.id); return { ...local, tokenId: t.id }; }
+    if (res) deny(res, 401, 'invalid token');
+    return null;
+  }
+  if (auth) {
+    const t = bearer();
+    if (t && isAllowed(t.user, t.allowedBy, t.groups)) {
+      touchCliToken(t.id);
+      return { ...t.user, allowedBy: t.allowedBy, groups: t.groups, tokenId: t.id };
+    }
+    if (t) console.warn(`[auth] 거부: 허용 목록에서 빠진 사용자의 CLI 토큰 ${t.user.username} (ip=${clientIp(req)})`);
+    if (res) deny(res, 401, 'invalid token');
     return null;
   }
   const s = currentSession(req);
@@ -267,6 +297,25 @@ export async function authenticate(req, res) {
   }
   return null;
 }
+// 허용 계정인지: 사용자 이름·id 가 허용 목록에 있거나, 로그인 때 소속이 확인된 그룹이 아직 허용 그룹 목록에 있는 경우.
+// CLI 토큰은 오래 쓰므로 쓸 때마다 이걸로 다시 확인한다(목록에서 빼면 바로 막힌다).
+// GitLab 쪽 그룹 탈퇴는 서버가 알 수 없으므로 토큰 절대 만료(cli.js MAX_TOKEN_DAYS)로 묶는다.
+function isAllowed(user, allowedBy, groups = []) {
+  if (cfg.mode !== 'gitlab' || !user || user.local) return false;
+  const uname = String(user.username || '').toLowerCase();
+  if (cfg.allowedUsers.includes(uname) || cfg.allowedUsers.includes(`id:${user.id}`)) return true;
+  return allowedBy === 'group' && groups.some((g) => cfg.allowedGroups.includes(g));
+}
+
+// 로그인 화면으로 보내면서, 로그인 뒤 target(CLI 승인 화면)으로 돌아오게 한다
+export function redirectToLogin(req, res, pathname, target) {
+  const extra = cfg.mode === 'gitlab' && NEXT_RE.test(target)
+    ? { 'Set-Cookie': cookie(req, nextCookie(), signed(Buffer.from(target).toString('base64url')), OAUTH_TTL_S) } : {};
+  res.writeHead(302, { Location: appUrl(pathname, 'login'), 'Cache-Control': 'no-store', ...commonHeaders(), ...extra });
+  res.end();
+  return true;
+}
+
 function deny(res, status, error) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...commonHeaders() });
   res.end(JSON.stringify({ error, login: 'login' }));
@@ -352,22 +401,29 @@ export async function handleAuthRoute(req, res, pathname) {
     }
     if (!cfg.allowedUsers.length && !cfg.allowedGroups.length) return fail('no_allowlist');
     const uname = user.username.toLowerCase();
-    const allowed = cfg.allowedUsers.includes(uname) || cfg.allowedUsers.includes(`id:${user.id}`) || groups.length > 0;
+    const byUser = cfg.allowedUsers.includes(uname) || cfg.allowedUsers.includes(`id:${user.id}`);
+    const allowed = byUser || groups.length > 0;
     if (!allowed) {
       console.warn(`[auth] 거부: 허용 목록에 없는 사용자 ${user.username} (id=${user.id}, ip=${clientIp(req)})`);
       return fail('denied');
     }
     const sid = randomToken();
     sessions.set(sid, {
-      user: { id: user.id, username: user.username, name: user.name || user.username, avatar_url: user.avatar_url || null },
+      user: { id: user.id, username: user.username, name: user.name || user.username, avatar_url: user.avatar_url || null, allowedBy: byUser ? 'user' : 'group', groups },
       exp: Date.now() + cfg.sessionMs,
       sockets: new Set(),
     });
     console.log(`[auth] 로그인: ${user.username} (id=${user.id}, ip=${clientIp(req)}${groups.length ? `, groups=${groups.join(',')}` : ''})`);
+    // 로그인 전에 열려던 CLI 승인 화면이 있으면 그리로 돌아간다(서명된 1회용 쿠키, 형식 검사)
+    let next = './';
+    try {
+      const t = Buffer.from(unsign(cookies(req)[nextCookie()]) || '', 'base64url').toString('utf8');
+      if (NEXT_RE.test(t)) next = t;
+    } catch {}
     res.writeHead(302, {
-      Location: appUrl(pathname, './'),
+      Location: appUrl(pathname, next),
       'Set-Cookie': [
-        cookie(req, oauthCookie(), '', 0), cookie(req, sessionCookie(), signed(sid), Math.floor(cfg.sessionMs / 1000)),
+        cookie(req, oauthCookie(), '', 0), cookie(req, nextCookie(), '', 0), cookie(req, sessionCookie(), signed(sid), Math.floor(cfg.sessionMs / 1000)),
         ...(cfg.hostPrefix ? [cookie(req, SESSION_NAME, '', 0)] : []), // 접두사 없던 예전 쿠키 정리
       ],
       'Cache-Control': 'no-store',

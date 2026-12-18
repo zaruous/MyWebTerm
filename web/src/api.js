@@ -62,6 +62,9 @@ export const api = {
   // 웹 미리보기: 켜짐 여부·내가 연 포트 / 진입 URL 발급(60초·1회용)
   previewInfo: () => req('GET', 'api/preview', undefined, { cache: 'no-store' }),
   previewOpen: (target, port, path) => req('POST', 'api/preview', { target, port, path }),
+  // 터미널 CLI(webxterm 명령) 로그인한 기기 목록 / 취소
+  cliTokens: () => req('GET', 'api/cli/tokens', undefined, { cache: 'no-store' }),
+  revokeCliToken: (id) => req('DELETE', `api/cli/tokens/${id}`),
 };
 
 // 최근 사용한 작업 폴더(빠른 선택용)

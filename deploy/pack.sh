@@ -22,7 +22,7 @@ id="webxterm-${version}-$(date +%Y%m%d%H%M%S)"
 mkdir -p deploy/out
 tar -czf "deploy/out/${id}.tar.gz" \
   package.json package-lock.json .env.example README.md \
-  server dist \
+  server dist cli \
   deploy/install.sh deploy/webxterm.service deploy/nginx-webxterm.conf deploy/Dockerfile
 cp deploy/install.sh deploy/out/install.sh
 

@@ -142,7 +142,7 @@ function Item({ s, active, open, busy, now, dragMime, drop, dragging, onOpen, on
   );
 }
 
-export default function Sidebar({ sessions, activity, online, activeId, openIds, dragMime, onOpen, onCreate, onCreateAt, onRename, onKill, onClose, onSettings, user, onLogout, preview, onOpenPreview }) {
+export default function Sidebar({ sessions, activity, online, activeId, openIds, dragMime, onOpen, onCreate, onCreateAt, onRename, onKill, onClose, onSettings, onDownload, user, onLogout, preview, onOpenPreview }) {
   const [now, setNow] = useState(Date.now());
   const [q, setQ] = useState('');
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 2000); return () => clearInterval(t); }, []);
@@ -253,6 +253,9 @@ export default function Sidebar({ sessions, activity, online, activeId, openIds,
             <button className="logout" onClick={onLogout}>로그아웃</button>
           </>
         ) : <span className="who">{online ? '서버 연결됨' : '서버 연결 끊김'}</span>}
+        <button className="icon-btn gear" title="터미널 CLI 다운로드 (다른 PC 의 터미널로 붙기)" aria-label="터미널 CLI 다운로드" onClick={onDownload}>
+          <svg viewBox="0 0 16 16"><path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 11.5v2h11v-2" /></svg>
+        </button>
         <button className="icon-btn gear" title="설정" aria-label="설정" onClick={onSettings}>
           <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" /></svg>
         </button>

@@ -10,6 +10,7 @@ import { initAccounts, describeAccounts, accountFor, ownerKey } from './accounts
 import { handleDirs } from './dirs.js';
 import { handleSettings, userSettings } from './settings.js';
 import { initAuth, authenticate, handleAuthRoute, sameOrigin, stripBase, bindSocket, htmlHeaders, commonHeaders, sessionAlive, appOrigins, allowFrame } from './auth.js';
+import { initCli, handleCliPublic, handleCliAuthorize, handleCliAuthed, flushCli } from './cli.js';
 import { initPreview, previewEnabled, previewOrigin, previewInfo, issuePreview, startPreviewServer } from './preview.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,7 +34,7 @@ const SLOW_CLIENT_BYTES = 8 * 1024 * 1024;
 
 // 인증 모드 결정. 비루프백 HOST 인데 인증 미설정이면 여기서 예외 → 시작 거부.
 if (!setupError) {
-  try { initAuth({ host: HOST, local: process.argv.includes('--local') }); } catch (e) { setupError = e; }
+  try { initAuth({ host: HOST, local: process.argv.includes('--local') }); initCli(); } catch (e) { setupError = e; }
 }
 // 웹 미리보기(WEBXTERM_PREVIEW_URL 이 있을 때만). 설정이 잘못되면 다른 설정 오류처럼 시작을 거부한다
 if (!setupError) {
@@ -216,6 +217,8 @@ const server = http.createServer(async (req, res) => {
     const pathname = stripBase(url.pathname);
     if (pathname === '/healthz') return json(res, 200, { ok: true });
     if (await handleAuthRoute(req, res, pathname)) return; // login, auth/*, api/me
+    if (await handleCliPublic(req, res, pathname)) return; // cli 안내·패키지, api/cli/token
+    if (await handleCliAuthorize(req, res, pathname, url)) return; // cli/authorize (브라우저 승인)
     if ((req.method === 'GET' || req.method === 'HEAD') && PUBLIC_FILES.test(pathname)) return await serveStatic(req, res, pathname, true);
     const user = await authenticate(req, res);
     if (!user) return; // authenticate가 응답(리다이렉트/401)을 처리
@@ -225,6 +228,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (await handleSettings(req, res, pathname, user, json)) return;
     if (pathname === '/api/preview') return await previewApi(req, res, user);
+    if (pathname.startsWith('/api/cli/') && await handleCliAuthed(req, res, pathname, user)) return;
     if (pathname.startsWith('/api/')) return await api(req, res, pathname, user);
     return await serveStatic(req, res, pathname);
   } catch (e) {
@@ -299,7 +303,7 @@ function attachTerminal(ws, session) {
   function handleTermMessage(m) {
     if (m.t === 'in' && typeof m.d === 'string') session.write(m.d);
     else if (m.t === 'ping') sendTerm(ws, { t: 'pong' }); // 휴대폰이 앱으로 돌아왔을 때 연결이 살아 있는지 확인
-    else if (m.t === 'resize') session.setWant(client, m.cols, m.rows);
+    else if (m.t === 'resize') { if (m.exact === true) client.exact = true; session.setWant(client, m.cols, m.rows); }
     else if (m.t === 'claim') { client.active = Date.now(); session.claimSize(client); }
     else if (m.t === 'find' && typeof m.q === 'string' && m.q && m.q.length <= 200) {
       session.find(m.q, m.cs === true, m.before, (r) => sendTerm(ws, { t: 'found', seq: m.seq, ...r }));
@@ -307,6 +311,7 @@ function attachTerminal(ws, session) {
     else if (m.t === 'snap') {
       const lines = Math.min(MAX_SNAPSHOT_LINES, Math.max(0, m.lines | 0));
       lastLines = lines;
+      if (m.exact === true) client.exact = true; // CLI: 로컬 터미널 창 크기 그대로(넉넉한 높이 없이)
       if (m.cols && m.rows) session.setWant(client, m.cols, m.rows);
       // 세션이 모아 둔(아직 안 보낸) 출력은 pending 을 켜기 전에 먼저 내보낸다.
       // 이 출력은 이미 헤드리스에 들어가 snapshot 에도 포함되므로, snapshot 앞에 가면 클라이언트의 reset 으로 지워질 뿐 중복/누락이 없다.
@@ -383,7 +388,7 @@ setInterval(() => {
 // handleUpgrade 콜백은 'connection' 이벤트를 내지 않으므로 직접 등록한다
 function heartbeat(ws) { ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; }); }
 
-function shutdown() { manager.dispose(); process.exit(0); }
+function shutdown() { manager.dispose(); flushCli(); process.exit(0); }
 process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

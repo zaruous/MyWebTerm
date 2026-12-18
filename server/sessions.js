@@ -216,7 +216,8 @@ class Session extends EventEmitter {
     const w = this.sizeOwner?.want;
     if (!w || this.killed) return;
     const alt = this.term.buffer.active.type === 'alternate';
-    this.resize(w.cols, alt ? w.rows : Math.max(w.rows, this.tallRows), reason);
+    // CLI(exact)는 로컬 터미널 창 크기 그대로 — 더 높으면 로컬 화면 밖으로 커서가 나가 깨진다
+    this.resize(w.cols, alt || this.sizeOwner.exact ? w.rows : Math.max(w.rows, this.tallRows), reason);
   }
 
   // 화면이 원하는 크기(자기 영역에 맞는 칸 수)를 알린다. 주인이 없으면 주인이 된다.
