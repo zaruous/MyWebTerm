@@ -26,6 +26,14 @@ const str = (max, d, re) => (v) => {
   return s.trim().slice(0, max);
 };
 
+// 'HH:MM'(24시간). 형식이 다르면 기본값
+const hhmm = (d) => (v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : d);
+// IANA 시간대 이름. 런타임이 모르는 이름이면 ''
+const timeZone = (v) => {
+  if (typeof v !== 'string' || !/^[A-Za-z0-9_+\-/]{1,64}$/.test(v)) return '';
+  try { new Intl.DateTimeFormat('en-US', { timeZone: v }); return v; } catch { return ''; }
+};
+
 // 명령 팔레트에 등록한 명령: [{ name, cmd, run }] 최대 50개. cmd 는 여러 줄(줄바꿈·탭)만 허용하고 나머지 제어 문자는 지운다.
 // 서버는 실행하지 않는다 — 클라이언트가 고르면 그 터미널에 입력으로 보낼 뿐이다.
 const commands = (v) => {
@@ -79,6 +87,13 @@ export const SCHEMA = {
   bgDim: int(0, 80, 30), // 이미지 위 덮개(테마 배경색) %
   termOpacity: int(0, 100, 100), // 터미널 배경색 불투명도 %
   bgScope: oneOf(['terminal', 'app'], 'terminal'),
+  notifyBell: bool(true), // 터미널 벨(작업 완료·확인 대기) 알림: 화면 표시와 푸시
+  notifySound: bool(false), // 화면이 열려 있을 때 알림 소리
+  // 집중 시간: 이 시간에는 푸시·소리·안내 막대를 막고 표시만 남긴다. 시각은 timeZone 기준(서버 시계의 지역 시간은 쓰지 않는다)
+  quietEnabled: bool(false),
+  quietStart: hhmm('22:00'),
+  quietEnd: hhmm('08:00'),
+  timeZone, // 브라우저의 IANA 시간대(예: Asia/Seoul). 비었거나 모르는 값이면 '' → 서버 시간대
   commands,
   sessionOrder,
 };
@@ -90,7 +105,7 @@ export function sanitize(obj) {
   return out;
 }
 
-const dataDir = () => path.resolve(process.env.WEBXTERM_DATA_DIR?.trim() || path.join(os.homedir(), '.config', 'webxterm'));
+export const dataDir = () => path.resolve(process.env.WEBXTERM_DATA_DIR?.trim() || path.join(os.homedir(), '.config', 'webxterm'));
 const settingsDir = () => path.join(dataDir(), 'settings');
 
 // 다른 서버 모듈(index.js)이 사용자 설정값을 읽을 때 쓴다. 키를 못 만들거나 읽기 실패면 기본값
@@ -149,7 +164,7 @@ async function receiveImage(req) {
 }
 
 // 임시 파일(0600)에 쓴 뒤 rename
-async function writeAtomic(file, data) {
+export async function writeAtomic(file, data) {
   const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     await fs.writeFile(tmp, data, { mode: 0o600, flag: 'wx' });
@@ -222,7 +237,7 @@ async function readJson(req) {
 
 // 같은 사용자의 동시 PUT 이 서로 덮어쓰지 않도록 키별로 순서대로 처리
 const queues = new Map();
-function serial(key, fn) {
+export function serial(key, fn) {
   const prev = queues.get(key) || Promise.resolve();
   const next = prev.catch(() => {}).then(fn);
   queues.set(key, next);

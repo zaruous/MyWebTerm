@@ -61,6 +61,11 @@ export const api = {
   removeBackground: () => req('DELETE', 'api/settings/background'),
   // 웹 미리보기: 켜짐 여부·내가 연 포트 / 진입 URL 발급(60초·1회용)
   previewInfo: () => req('GET', 'api/preview', undefined, { cache: 'no-store' }),
+  // 작업 완료 푸시: 공개 키 / 이 기기 구독 등록·해제·시험
+  pushKey: () => req('GET', 'api/push', undefined, { cache: 'no-store' }),
+  pushAdd: (sub) => req('POST', 'api/push', sub),
+  pushRemove: (endpoint) => req('DELETE', 'api/push', { endpoint }),
+  pushTest: (endpoint) => req('POST', 'api/push/test', { endpoint }),
   previewOpen: (target, port, path) => req('POST', 'api/preview', { target, port, path }),
   // 터미널 CLI(webxterm 명령) 로그인한 기기 목록 / 취소
   cliTokens: () => req('GET', 'api/cli/tokens', undefined, { cache: 'no-store' }),

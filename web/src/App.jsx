@@ -12,6 +12,7 @@ import { loadSettings, getSettings, useSettings, bgActive, bgUrl, themeOf, withA
 import { useKeybar, toggleKeybar } from './KeyBar.jsx';
 import { api, wsUrl, rememberCwd, checkAuth, logout } from './api.js';
 import { onWake, PROBE_MS } from './wake.js';
+import { setViewSocket, setVisibleTerminals, setUnread, useUnread, ack, beep, initPush, releasePush, takeOpenRequest, setOpener } from './notify.js';
 
 const LAYOUT_KEY = 'webxterm.layout.v1';
 
@@ -34,13 +35,13 @@ function useSessions() {
   const [online, setOnline] = useState(false);
   const [me, setMe] = useState(null);
 
-  useEffect(() => { checkAuth().then((d) => d && setMe(d)); loadSettings(); }, []);
+  useEffect(() => { checkAuth().then((d) => { if (d) { setMe(d); initPush(); } }); loadSettings(); }, []);
 
   useEffect(() => {
     let ws, timer, probe, closed = false, retry = 0;
     const connect = () => {
       const sock = ws = new WebSocket(wsUrl('ws/events'));
-      ws.onopen = () => { retry = 0; setOnline(true); };
+      ws.onopen = () => { retry = 0; setOnline(true); setViewSocket(sock); };
       ws.onmessage = (ev) => {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         if (m.type === 'pong') { clearTimeout(probe); probe = null; }
@@ -49,6 +50,7 @@ function useSessions() {
         else if (m.type === 'update') setSessions((l) => (l || []).map((s) => (s.id === m.session.id ? m.session : s)));
         else if (m.type === 'remove') setSessions((l) => (l || []).filter((s) => s.id !== m.id));
         else if (m.type === 'activity') setActivity((a) => ({ ...a, [m.id]: m.at }));
+        else if (m.type === 'bell') noticeHost.show(m);
       };
       ws.onclose = () => {
         if (ws !== sock) return;
@@ -80,6 +82,31 @@ function useSessions() {
   }, []);
 
   return { sessions, activity, online, me };
+}
+
+// 작업 완료 안내 막대(App 아래 NoticeBar 가 채운다)
+const noticeHost = { show: () => {} };
+function NoticeBar({ onOpen }) {
+  const [n, setN] = useState(null);
+  useEffect(() => {
+    noticeHost.show = (m) => {
+      if (document.hidden) return; // 안 보이는 화면은 푸시와 초록 표시로
+      setN({ id: m.id, name: m.name, key: Date.now() });
+      navigator.vibrate?.([80, 60, 80]);
+      if (getSettings().notifySound) beep();
+    };
+    return () => { noticeHost.show = () => {}; };
+  }, []);
+  useEffect(() => { if (!n) return undefined; const t = setTimeout(() => setN(null), 7000); return () => clearTimeout(t); }, [n]);
+  if (!n) return null;
+  return (
+    <div className="notice" role="status">
+      <button className="notice-main" onClick={() => { setN(null); onOpen(n.id); }}>
+        <span className="bell-mark" /><b>{n.name}</b><span>작업이 끝났거나 확인을 기다립니다</span>
+      </button>
+      <button className="icon-btn" title="닫기" onClick={() => setN(null)}>×</button>
+    </div>
+  );
 }
 
 // dockview 패널 → 세션 정보는 context 대신 ref 로 전달(패널 params 는 직렬화되므로 id 만 둔다)
@@ -166,6 +193,7 @@ const components = { terminal: TerminalPanel, preview: PreviewPanel };
 
 // 탭 더블클릭 → 그 자리에서 이름 변경 (Enter 저장, Esc 취소, 포커스 잃으면 저장)
 function TerminalTab(props) {
+  const bell = useUnread().has(props.api.id);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
   const done = useRef(false);
@@ -196,7 +224,9 @@ function TerminalTab(props) {
     else if (choice === 'kill') api.remove(props.params?.sessionId || props.api.id).catch((e) => alert(`종료하지 못했습니다: ${e.message}`));
   };
   if (isPreview(props.api.id)) return <DockviewDefaultTab {...props} />; // 미리보기 탭: 이름 변경·종료 확인 없음
-  if (!editing) return <DockviewDefaultTab {...props} onDoubleClick={start} closeActionOverride={askClose} title="더블클릭: 이름 변경" />;
+  // 탭을 누르면 그 터미널을 확인한 것으로 친다(닫기 버튼은 빼고)
+  const onClick = (e) => { if (!e.target.closest?.('.dv-default-tab-action')) ack(props.api.id); };
+  if (!editing) return <DockviewDefaultTab {...props} onClick={onClick} onDoubleClick={start} closeActionOverride={askClose} data-bell={bell || undefined} title={bell ? '확인할 내용이 있습니다 · 더블클릭: 이름 변경' : '더블클릭: 이름 변경'} />;
   return (
     <div className="dv-default-tab tab-rename" onMouseDown={(e) => e.stopPropagation()} onDragStart={(e) => e.preventDefault()}>
       <input
@@ -250,15 +280,18 @@ const sidebarStore = { open: true, set: () => {}, subs: new Set() };
 function SidebarToggleHeader() {
   const [open, setOpen] = useState(sidebarStore.open);
   useEffect(() => { sidebarStore.subs.add(setOpen); return () => sidebarStore.subs.delete(setOpen); }, []);
+  const bell = useUnread().size > 0;
   if (open) return null;
   return (
     <div className="group-actions prefix">
-      <button title="목록 열기" onClick={() => sidebarStore.set(true)}>
+      <button title={bell ? '목록 열기 (확인할 터미널 있음)' : '목록 열기'} data-bell={bell || undefined} onClick={() => sidebarStore.set(true)}>
         <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
       </button>
     </div>
   );
 }
+
+const signOut = () => releasePush().finally(logout);
 
 export default function App() {
   const { sessions, activity, online, me } = useSessions();
@@ -284,6 +317,8 @@ export default function App() {
   const syncOpen = useCallback((d) => {
     setOpenIds(d.panels.map((p) => p.id));
     setActiveId(d.activePanel?.id ?? null);
+    // 패널의 보임 여부는 이 이벤트 뒤에 바뀔 수 있어 한 박자 뒤에 읽는다
+    setTimeout(() => setVisibleTerminals(d.panels.filter((p) => !isPreview(p.id) && p.api.isVisible).map((p) => p.id)));
   }, []);
 
   const onReady = useCallback((e) => {
@@ -300,8 +335,11 @@ export default function App() {
     });
   }, [syncOpen]);
 
+  // 사용자가 터미널을 골라 여는 길(목록·안내 막대·푸시 알림·밀기·팔레트)은 모두 여기를 지난다 → 그 터미널만 확인 처리.
+  // 새로고침 때의 레이아웃 복원은 여기를 지나지 않는다
   const openSession = useCallback((id, where = {}) => {
     if (!dock) return;
+    ack(id);
     const s = sessionsRef.current.find((x) => x.id === id);
     const existing = dock.getPanel(id);
     if (existing && !where.direction && !where.group) { existing.api.setActive(); return; }
@@ -457,7 +495,14 @@ export default function App() {
     } catch { dock.clear(); }
     restored.current = true;
     syncOpen(dock);
-  }, [dock, sessions, syncOpen]);
+    // 알림을 눌러 들어왔으면 그 터미널을 연다
+    const open = (id) => { if (sessionsRef.current.some((s) => s.id === id)) openSession(id); };
+    setOpener(open);
+    const wanted = takeOpenRequest();
+    if (wanted) open(wanted);
+  }, [dock, sessions, syncOpen, openSession]);
+
+  useEffect(() => { if (sessions) setUnread(sessions.filter((s) => s.bellAt).map((s) => s.id)); }, [sessions]);
 
   // 이름 변경 반영 / 사라진 세션 패널 닫기
   useEffect(() => {
@@ -485,7 +530,7 @@ export default function App() {
         activity={activity}
         online={online}
         user={me?.authEnabled ? me.user : null}
-        onLogout={logout}
+        onLogout={signOut}
         activeId={activeId}
         openIds={openIds}
         dragMime={DRAG_MIME}
@@ -529,7 +574,7 @@ export default function App() {
           onDidDrop={onDidDrop}
         />
       </main>
-      {settingsOpen && <SettingsDialog me={me} onClose={() => setSettingsOpen(false)} onLogout={logout} />}
+      {settingsOpen && <SettingsDialog me={me} onClose={() => setSettingsOpen(false)} onLogout={signOut} />}
       {cliOpen && <CliDialog onClose={() => setCliOpen(false)} />}
       {picker && (
         <NewSessionDialog
@@ -546,6 +591,7 @@ export default function App() {
       {paletteOpen && (
         <CommandPalette actions={paletteActions()} terminal={terminals.get(activeId) || null} onClose={() => setPaletteOpen(false)} initialEdit={paletteOpen.edit} />
       )}
+      <NoticeBar onOpen={openSession} />
       <ConfirmHost />
     </div>
   );

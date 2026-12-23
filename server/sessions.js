@@ -32,6 +32,11 @@ const FLUSH_BYTES = 64 * 1024;
 // 제목(meta) 변경 알림은 세션당 초당 최대 4회(마지막 값은 반드시 전달)
 const META_INTERVAL_MS = 250;
 const CWD_TIMEOUT_MS = 2000;
+// xterm 이 스스로 보내는 응답(포커스 보고, 커서 위치·장치 속성·색 응답). 사용자의 키 입력으로 치지 않는다
+const AUTO_REPLY = /^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]*[cRn]|\x1b\[\?[\d;]*\$y|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
+
+// 마우스 보고(마우스를 쓰는 앱 위에서 움직이기만 해도 온다). 키 입력·벨 확인으로 치지 않는다. 누르기는 화면이 따로 확인으로 알린다
+const MOUSE_REPORT = /^(?:\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[M[\s\S]{3})+$/;
 
 import { insideHome } from './accounts.js';
 
@@ -107,6 +112,15 @@ class Session extends EventEmitter {
     this.lastMeta = 0;
     this.metaTimer = null;
     this.term.onTitleChange((t) => { this.title = t; this.emitMetaThrottled(); });
+    // 벨: 작업이 끝났거나 확인을 기다린다는 신호(알릴지는 notify.js 가 정한다). 데스크톱 알림 시퀀스도 벨로 본다.
+    // 보낸 글은 알림에 쓰지 않는다(잠금 화면에 보일 수 있음). OSC 9;4 는 진행률 표시라 뺀다.
+    this.lastInput = 0; // 사용자가 마지막으로 키를 입력한 시각
+    this.bellAt = 0; // 확인하지 않은 벨의 시각(0 = 없음). 화면의 초록 표시
+    this.notifiedAt = 0; // 마지막으로 알린(안내 막대·푸시) 시각
+    this.ackSeq = 0; // 확인한 횟수(벨을 판단하는 사이 확인했는지 보는 용도)
+    this.term.onBell(() => this.emit('bell'));
+    this.term.parser.registerOscHandler(9, (d) => { if (!/^\d+(;|$)/.test(d)) this.emit('bell'); return true; });
+    this.term.parser.registerOscHandler(777, (d) => { if (d.startsWith('notify;')) this.emit('bell'); return true; });
     // 전체 화면 앱(vim·less·htop 등, alternate 버퍼)은 화면 전체에 그리므로 보이는 크기로 줄였다가, 나오면 다시 키운다.
     // 출력 처리 중에 불리므로 크기 변경은 그 뒤로 미룬다.
     this.term.buffer.onBufferChange((b) => {
@@ -183,11 +197,15 @@ class Session extends EventEmitter {
       id: this.id, name: this.name, title: this.title || '', cwd: this.cwd, shell: this.shell,
       createdAt: this.createdAt, lastActivity: this.lastActivity,
       exited: this.exited, exitCode: this.exitCode, clients: this.clients.size,
-      cols: this.cols, rows: this.rows,
+      cols: this.cols, rows: this.rows, bellAt: this.bellAt,
     };
   }
 
-  write(data) { if (!this.exited) this.pty.write(data); }
+  write(data) {
+    if (this.exited) return;
+    if (!AUTO_REPLY.test(data) && !MOUSE_REPORT.test(data)) { this.lastInput = Date.now(); if (this.bellAt) this.emit('input'); } // 입력 = 벨 확인
+    this.pty.write(data);
+  }
 
   /**
    * 터미널 크기를 바꾼다. 크기가 바뀌면 Claude Code 는 화면에 남은 마지막 답 전체를 새 폭으로 다시 그리는데,
@@ -334,6 +352,8 @@ export class SessionManager extends EventEmitter {
     this.sessions.set(s.id, s);
     // 활동(출력)마다 목록을 알리면 과하므로 meta 변경만 알린다
     s.on('meta', () => this.notify('update', s));
+    s.on('bell', () => this.emit('bell', s));
+    s.on('input', () => this.emit('input', s));
     this.notify('create', s);
     return s;
   }

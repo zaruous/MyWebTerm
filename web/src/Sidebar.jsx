@@ -90,7 +90,7 @@ function Item({ s, active, open, busy, now, dragMime, drop, dragging, onOpen, on
   return (
     <li
       ref={liRef} data-id={s.id}
-      className={`item ${active ? 'active' : ''} ${open ? 'open' : ''} ${dragging ? 'dragging' : ''} ${drop?.id === s.id ? (drop.after ? 'drop-after' : 'drop-before') : ''}`}
+      className={`item ${active ? 'active' : ''} ${open ? 'open' : ''} ${s.bellAt ? 'bell' : ''} ${dragging ? 'dragging' : ''} ${drop?.id === s.id ? (drop.after ? 'drop-after' : 'drop-before') : ''}`}
       draggable={!editing && !coarse}
       onDragStart={(e) => { e.dataTransfer.setData(dragMime, s.id); e.dataTransfer.effectAllowed = 'copyMove'; onDropHint(null, s.id); }}
       onDragEnd={() => onDropHint(null, null)}

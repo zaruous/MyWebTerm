@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   useSettings, useSaveStatus, updateSettings, resetSettings, FONT_PRESETS, THEMES,
-  bgUrl, uploadBackground, removeBackground, BG_READABLE, isTouch, fontSizeMobileOf, fontMobileRange,
+  bgUrl, uploadBackground, removeBackground, BG_READABLE, isTouch, fontSizeMobileOf, fontMobileRange, deviceTimeZone,
 } from './settings.js';
 import { clearKeybarOverride, keybarOverridden, useKeybar } from './KeyBar.jsx';
+import { usePush, enablePush, disablePush, testPush, beep } from './notify.js';
 import { api } from './api.js';
 
 /* global __APP_VERSION__, __BUILD_TIME__ */
@@ -147,6 +148,54 @@ function BackgroundSection({ s, set }) {
   );
 }
 
+// 이 기기의 푸시 상태별 안내
+const PUSH_HINT = {
+  loading: '확인하는 중…',
+  unsupported: '이 브라우저나 접속 주소에서는 쓸 수 없습니다(https 필요)',
+  install: '아이폰은 Safari 공유 > 홈 화면에 추가한 앱에서 켤 수 있습니다',
+  denied: '브라우저에서 알림이 차단되어 있습니다. 주소창의 사이트 설정에서 알림을 허용하세요',
+  off: '화면이 꺼져 있거나 앱을 닫아도 알림을 받습니다',
+  on: '화면이 꺼져 있거나 앱을 닫아도 알림을 받습니다',
+};
+function NotifySection({ s, set }) {
+  const p = usePush();
+  const can = p.state === 'on' || p.state === 'off';
+  // 집중 시간은 서버가 저장된 시간대로 계산한다. 값을 고칠 때마다 이 기기의 시간대를 함께 넣는다
+  const tz = deviceTimeZone();
+  const setQuiet = (patch) => set({ ...patch, ...(tz ? { timeZone: tz } : null) });
+  const time = (v, key) => { if (/^\d\d:\d\d$/.test(v)) setQuiet({ [key]: v }); };
+  const zone = s.timeZone || '서버 시간대';
+  const quietHint = `이 시간에는 푸시·소리·안내 막대 없이 초록 표시만 남깁니다${s.quietStart === s.quietEnd ? ' · 시작과 끝이 같으면 하루 종일' : s.quietStart > s.quietEnd ? ' · 다음 날까지' : ''}`
+    + (s.quietEnabled ? ` · 기준 ${zone}` : '');
+  return (
+    <section>
+      <h3>알림</h3>
+      <Row label="작업 완료 알림" hint="터미널이 벨을 울리면(작업 끝, 확인 대기) 그 터미널을 초록으로 표시합니다. 탭이나 터미널을 누르거나 입력하면 지워집니다. 보고 있는 터미널은 표시만 합니다. 예: npm run build; printf '\a'">
+        <Toggle label="작업 완료 알림" checked={s.notifyBell} onChange={(v) => set({ notifyBell: v })} />
+      </Row>
+      <Row label="이 기기에서 푸시 받기" hint={PUSH_HINT[p.state]} disabled={!can || !s.notifyBell}>
+        {p.state === 'on' && <button className="btn" disabled={p.busy} onClick={testPush}>시험</button>}
+        <Toggle label="이 기기에서 푸시 받기" checked={p.state === 'on'} onChange={(v) => { if (can && !p.busy) (v ? enablePush : disablePush)(); }} />
+      </Row>
+      {p.error && <div className="bg-err">{p.error}</div>}
+      <Row label="집중 시간" hint={quietHint} disabled={!s.notifyBell}>
+        <input className="dlg-input time" type="time" aria-label="집중 시간 시작" value={s.quietStart} disabled={!s.quietEnabled} onChange={(e) => time(e.target.value, 'quietStart')} />
+        <span className="quiet-sep">~</span>
+        <input className="dlg-input time" type="time" aria-label="집중 시간 끝" value={s.quietEnd} disabled={!s.quietEnabled} onChange={(e) => time(e.target.value, 'quietEnd')} />
+        <Toggle label="집중 시간" checked={s.quietEnabled} onChange={(v) => setQuiet({ quietEnabled: v })} />
+      </Row>
+      {s.quietEnabled && tz && s.timeZone && s.timeZone !== tz && (
+        <Row label="" hint={`이 기기의 시간대는 ${tz} 입니다`}>
+          <button className="btn" onClick={() => set({ timeZone: tz })}>이 기기 시간대로</button>
+        </Row>
+      )}
+      <Row label="알림 소리" hint="화면이 열려 있을 때(안내 막대와 함께)" disabled={!s.notifyBell}>
+        <Toggle label="알림 소리" checked={s.notifySound} onChange={(v) => { if (v) beep(); set({ notifySound: v }); }} />
+      </Row>
+    </section>
+  );
+}
+
 const fmtTime = (t) => new Date(t).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
 export default function SettingsDialog({ me, onClose, onLogout }) {
@@ -261,6 +310,8 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
               <Toggle label="여러 줄 붙여넣기 확인" checked={s.pasteConfirm} onChange={(v) => set({ pasteConfirm: v })} />
             </Row>
           </section>
+
+          <NotifySection s={s} set={set} />
 
           <section>
             <h3>새 터미널</h3>

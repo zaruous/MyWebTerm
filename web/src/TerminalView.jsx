@@ -9,6 +9,7 @@ import KeyBar, { useKeybar, ctrlChar, QuickBar } from './KeyBar.jsx';
 import { addRecent, commandAtCursor } from './recent.js';
 import { openPalette } from './CommandPalette.jsx';
 import { onWake, PROBE_MS } from './wake.js';
+import { ack, useUnread } from './notify.js';
 import { getSettings, useSettings, settingsReady, updateSettings, fontFamilyOf, fontSizeOf, themeOf, bgActive, withAlpha, fontMobileRange } from './settings.js';
 
 // 처음 붙을 때 가져오는 스크롤백 줄 수(initialLines), 위로 스크롤 시 추가로 가져오는 줄 수(pageLines)는 설정값을 쓴다.
@@ -140,6 +141,9 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
   const [swipeHint, setSwipeHint] = useState(null); // 밀고 있는 동안 보이는 안내 { text, armed }
   const showKeys = useKeybar();
   const st = useSettings();
+  const bell = useUnread().has(sessionId); // 확인하지 않은 벨 → 배경에 초록을 섞는다
+  const bellRef = useRef(bell);
+  bellRef.current = bell;
   const fitRef = useRef(null);
   const [paste, setPaste] = useState(null); // 확인 대기 중인 붙여넣기 텍스트
   const [toast, setToast] = useState(''); // 잠깐 보이는 안내(복사했습니다 등)
@@ -785,7 +789,8 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
     // 누르기는 '움직이지 않은 탭·클릭'일 때만 크기를 가져온다. 스크롤·끌기로 가져오면 다른 화면에서 보던
     // 터미널 크기가 바뀌어(SIGWINCH) 출력 중인 Claude Code 같은 화면이 접히며 내용이 중복으로 쌓인다(#3).
     let tap = null;
-    const onTapDown = (e) => { tap = { id: e.pointerId, x: e.clientX, y: e.clientY }; };
+    // 터미널을 누르면(클릭·터치) 그 터미널의 벨을 확인한 것으로 친다. 마우스를 올리거나 움직이는 것으로는 아니다
+    const onTapDown = (e) => { tap = { id: e.pointerId, x: e.clientX, y: e.clientY }; if (bellRef.current) ack(sessionId); };
     const onTapUp = (e) => {
       const t = tap; tap = null;
       if (t && t.id === e.pointerId && Math.abs(e.clientX - t.x) < TAP_SLOP && Math.abs(e.clientY - t.y) < TAP_SLOP) claim();
@@ -918,6 +923,7 @@ export default function TerminalView({ sessionId, exited, onFocus, swipe }) {
   return (
     <div className={`term-wrap ${showKeys ? 'has-keys' : ''} ${showKeys && quickOpen ? 'has-quick' : ''} ${st.theme === 'light' ? 'light' : ''} ${bgActive(st) ? 'bg-on' : ''}`} style={{ background: termTheme(st).background }}>
       <div className="term-host" ref={hostRef} />
+      <div className={`term-bell ${bell ? 'on' : ''}`} aria-hidden="true" />
       {loading && <div className="term-pill">이전 내용 불러오는 중…</div>}
       {toast && <div className="term-pill">{toast}</div>}
       {swipeHint && <div className={`term-pill swipe ${swipeHint.armed ? 'armed' : 'muted'}`}>{swipeHint.text}</div>}

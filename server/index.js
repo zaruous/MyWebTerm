@@ -12,6 +12,7 @@ import { handleSettings, userSettings } from './settings.js';
 import { initAuth, authenticate, handleAuthRoute, sameOrigin, stripBase, bindSocket, htmlHeaders, commonHeaders, sessionAlive, appOrigins, allowFrame } from './auth.js';
 import { initCli, handleCliPublic, handleCliAuthorize, handleCliAuthed, flushCli } from './cli.js';
 import { initPreview, previewEnabled, previewOrigin, previewInfo, issuePreview, startPreviewServer } from './preview.js';
+import { Notifier, handlePush } from './notify.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -52,14 +53,16 @@ if (setupError) {
 }
 
 const manager = new SessionManager({ scrollback: SCROLLBACK, maxSessions: MAX_SESSIONS, tallRows: TALL_ROWS });
+const notifier = new Notifier(manager);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
   '.woff2': 'font/woff2', '.map': 'application/json', '.webmanifest': 'application/manifest+json',
 };
-// 로그인 없이 받을 수 있는 정적 파일: 홈 화면 앱 manifest·아이콘(브라우저가 쿠키 없이 받아 가는 경우가 있다). 민감한 내용 없음
-const PUBLIC_FILES = /^\/(manifest\.webmanifest|icons\/[a-z0-9-]+\.png)$/;
+// 로그인 없이 받을 수 있는 정적 파일: 홈 화면 앱 manifest·아이콘(브라우저가 쿠키 없이 받아 가는 경우가 있다),
+// 서비스 워커(로그인이 풀린 동안 로그인 페이지로 돌려보내면 갱신이 실패한다). 민감한 내용 없음
+const PUBLIC_FILES = /^\/(sw\.js|manifest\.webmanifest|icons\/[a-z0-9-]+\.png)$/;
 
 function json(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...commonHeaders() });
@@ -227,6 +230,7 @@ const server = http.createServer(async (req, res) => {
       if (await handleDirs(req, res, pathname, url.searchParams, json, account)) return;
     }
     if (await handleSettings(req, res, pathname, user, json)) return;
+    if (await handlePush(req, res, pathname, user, { json, readBody, sameOrigin })) return;
     if (pathname === '/api/preview') return await previewApi(req, res, user);
     if (pathname.startsWith('/api/cli/') && await handleCliAuthed(req, res, pathname, user)) return;
     if (pathname.startsWith('/api/')) return await api(req, res, pathname, user);
@@ -334,11 +338,14 @@ function attachEvents(ws, owner) {
   send(ws, { type: 'list', sessions: manager.list(owner) });
   const onChange = (ev) => { if (ev.owner !== owner) return; const { owner: _o, ...msg } = ev; send(ws, msg); };
   manager.on('change', onChange);
-  ws.on('close', () => manager.off('change', onChange));
-  // 살아 있는지 확인(휴대폰이 앱으로 돌아왔을 때). 다른 메시지는 받지 않는다.
+  const viewer = notifier.attach(owner);
+  ws.on('close', () => { manager.off('change', onChange); viewer.close(); });
+  // ping = 살아 있는지 확인(휴대폰이 앱으로 돌아왔을 때), view = 지금 보이는 터미널, ack = 확인한 터미널. 다른 메시지는 받지 않는다.
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (m?.t === 'ping') send(ws, { type: 'pong' });
+    else if (m?.t === 'view') viewer.view(m);
+    else if (m?.t === 'ack') viewer.ack(m);
   });
 }
 

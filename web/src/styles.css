@@ -501,3 +501,49 @@ select.dlg-input { appearance: auto; }
 .pv-item .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: 0 0 7px; }
 .pv-item .port { font: 12.5px ui-monospace, Consolas, monospace; }
 .pv-item .tag { margin-left: auto; font-size: 10.5px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+
+/* 작업 완료 알림: 확인하지 않은 벨 = 은은한 초록(터미널 배경·탭·목록 항목·'목록 열기' 버튼), 안내 막대.
+   덮개를 얹는 방식이라 테마 배경색·배경 이미지 위에서도 같은 농도로 섞인다. 확인하면 천천히 옅어진다 */
+.term-bell {
+  position: absolute; inset: 0; z-index: 4; pointer-events: none; background: #4ade80; opacity: 0;
+  transition: opacity 1.6s ease-out;
+}
+.term-bell.on { opacity: .09; transition-duration: .35s; }
+.term-wrap.light .term-bell { background: #16a34a; }
+.term-wrap.light .term-bell.on { opacity: .13; }
+.dockview-theme-dark .dv-default-tab { position: relative; }
+.dockview-theme-dark .dv-default-tab::before {
+  content: ''; position: absolute; inset: 0 -6px 0 -12px; pointer-events: none; opacity: 0;
+  background: linear-gradient(#4ade80, #4ade80) top / 100% 2px no-repeat, #4ade8026;
+  transition: opacity 1.6s ease-out;
+}
+.dockview-theme-dark .dv-default-tab[data-bell]::before { opacity: 1; transition-duration: .35s; }
+.dockview-theme-dark .dv-default-tab .dv-default-tab-content { transition: color 1.6s ease-out; }
+.dockview-theme-dark .dv-default-tab[data-bell] .dv-default-tab-content { color: #a7f3c0; }
+/* 목록: 상태 점(실행 중 = 초록 점)은 그대로 두고, 줄 전체를 초록으로 물들이고 왼쪽에 띠를 둔다 */
+.item::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  background: linear-gradient(90deg, #4ade80 0 3px, #4ade8021 3px);
+  transition: opacity 1.6s ease-out;
+}
+.item.bell::after { opacity: 1; transition-duration: .35s; }
+.group-actions button[data-bell] { color: var(--green); background: #4ade8024; }
+.bell-mark { flex: 0 0 4px; width: 4px; height: 18px; border-radius: 2px; background: var(--green); }
+.dlg-input.time { width: auto; padding-left: 6px; padding-right: 4px; }
+.quiet-sep { color: var(--faint); }
+@media (prefers-reduced-motion: reduce) {
+  .term-bell, .dockview-theme-dark .dv-default-tab::before, .item::after { transition: none; }
+}
+.notice {
+  position: fixed; z-index: 60; left: 50%; top: calc(44px + env(safe-area-inset-top)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 4px; max-width: calc(100vw - 24px); padding: 4px 6px 4px 4px;
+  border: 1px solid #3a3a42; border-radius: 10px; background: var(--elev); box-shadow: 0 8px 28px #0009;
+}
+.notice-main {
+  display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 10px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text); font: inherit; cursor: pointer; text-align: left;
+}
+.notice-main:hover { background: var(--hover); }
+.notice-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.notice-main span:last-child { flex-shrink: 20; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notice .icon-btn { flex: 0 0 28px; font-size: 16px; }
