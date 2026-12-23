@@ -42,6 +42,7 @@ COPY package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY server ./server
+COPY cli ./cli
 RUN chmod 700 /app
 # 서버는 root 로 실행한다(셸을 term 으로 띄우려면 사용자 전환 권한이 필요). compose 에서 권한(capability)을 최소로 줄인다.
 EXPOSE 7681

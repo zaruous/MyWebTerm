@@ -5,6 +5,7 @@ import {
 } from './settings.js';
 import { clearKeybarOverride, keybarOverridden, useKeybar } from './KeyBar.jsx';
 import { usePush, enablePush, disablePush, testPush, beep } from './notify.js';
+import { api } from './api.js';
 
 /* global __APP_VERSION__, __BUILD_TIME__ */
 
@@ -329,6 +330,8 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
             </Row>
           </section>
 
+          <CliSection />
+
           <section>
             <h3>계정</h3>
             {user ? (
@@ -355,7 +358,7 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
             <Row label="버전"><span className="set-text">webxterm {__APP_VERSION__}</span></Row>
             <Row label="빌드"><span className="set-text">{fmtTime(__BUILD_TIME__)}</span></Row>
             <Row label="">
-              <ResetButton />
+              <ConfirmButton label="기본값으로 되돌리기" confirmLabel="한 번 더 누르면 되돌립니다" onConfirm={resetSettings} />
             </Row>
           </section>
         </div>
@@ -364,13 +367,35 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
   );
 }
 
-// 되돌리기는 두 번 눌러야 한다(창 대화상자 대신 버튼 문구로 확인)
-function ResetButton() {
+// 터미널 CLI: 로그인한 기기 목록(취소). 설치 안내는 다운로드 팝업(CliDialog)
+function CliSection() {
+  const [list, setList] = useState(null);
+  const [err, setErr] = useState('');
+  const load = () => api.cliTokens().then((d) => { setList(d.tokens || []); setErr(''); }, (e) => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  return (
+    <section>
+      <h3>터미널 CLI</h3>
+      <Row label="로그인한 기기" hint="webxterm 명령으로 로그인한 다른 PC. 모르는 기기는 취소하세요. 설치는 왼쪽 아래 다운로드 버튼">
+        <span className="set-text">{list ? `${list.length}대` : ''}</span>
+      </Row>
+      {err && <Row label="기기"><span className="set-text err">{err}</span></Row>}
+            {list?.map((t) => (
+        <Row key={t.id} label={t.name} hint={`${t.platform} · 마지막 사용 ${fmtTime(t.lastUsedAt)} · 만료 ${fmtTime(t.expiresAt)}`}>
+          <ConfirmButton label="취소" confirmLabel="한 번 더 누르면 취소" onConfirm={() => api.revokeCliToken(t.id).then(load, (e) => setErr(e.message))} />
+        </Row>
+      ))}
+    </section>
+  );
+}
+
+// 두 번 눌러야 실행하는 버튼(창 대화상자 대신 버튼 문구로 확인, 3초 지나면 원래대로)
+function ConfirmButton({ label, confirmLabel, onConfirm }) {
   const [armed, setArmed] = useState(false);
   useEffect(() => { if (!armed) return; const t = setTimeout(() => setArmed(false), 3000); return () => clearTimeout(t); }, [armed]);
   return (
-    <button className={`btn ${armed ? 'danger' : ''}`} onClick={() => { if (armed) { setArmed(false); resetSettings(); } else setArmed(true); }}>
-      {armed ? '한 번 더 누르면 되돌립니다' : '기본값으로 되돌리기'}
+    <button className={`btn ${armed ? 'danger' : ''}`} onClick={() => { if (armed) { setArmed(false); onConfirm(); } else setArmed(true); }}>
+      {armed ? confirmLabel : label}
     </button>
   );
 }

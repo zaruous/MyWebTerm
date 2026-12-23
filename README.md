@@ -5,6 +5,7 @@
 외부 공개 시 GitLab OAuth 로그인이 필수이며, 로그인 허용 계정은 `WEBXTERM_ALLOWED_USERS` 로 지정한다.
 
 - 화면 사용법: [docs/사용자-가이드.md](docs/사용자-가이드.md)
+- 다른 PC 의 로컬 터미널로 같은 세션 이어 쓰기: `npm i -g <주소>/cli/webxterm-cli.tgz` → `webxterm login <주소>` → `webxterm attach` ([cli/README.md](cli/README.md), [기획](docs/01.기획/터미널-CLI.md))
 - 실행·업데이트·백업·사용자 추가·문제 해결·꼭 기억할 것: [docs/03.운영/운영-가이드.md](docs/03.운영/운영-가이드.md)
 
 ## 로컬 실행
@@ -48,7 +49,8 @@ npm run dev:web      # vite 개발 서버 http://localhost:5173 (API/WS 는 7681
 | `WEBXTERM_TALL_ROWS` | `100` | 터미널 높이 하한 (0~500). 서버 터미널을 보이는 줄 수보다 크게 잡고 화면은 내용이 있는 아래쪽만 보여 준다. 긴 답을 낸 Claude Code 가 크기 변경 때 내용을 중복으로 남기지 않게 한다. 전체 화면 앱은 보이는 크기 그대로. 0 = 끔 |
 | `WEBXTERM_MAX_SESSIONS` | `30` | 서버 전체 최대 터미널 세션 수 (1~200, 범위 밖·숫자 아님이면 시작 거부). 사용자별 상한은 설정의 "최대 터미널 수" |
 | `WEBXTERM_SHELL_USER` | (비어 있음) | Linux 전용, 서버는 root. `term_{id}` 면 GitLab 사용자마다 권한 없는 계정(`term_<id>`, uid 10000+id, 홈 `/home/term_<id>` 700)을 만들어 그 권한으로 셸을 띄운다. 고정 이름이면 그 계정 하나를 쓴다. 비우면 서버와 같은 사용자 |
-| `WEBXTERM_DATA_DIR` | `~/.config/webxterm` | 사용자 설정·배경 이미지 저장 위치 |
+| `WEBXTERM_DATA_DIR` | `~/.config/webxterm` | 사용자 설정·배경 이미지·CLI 토큰 해시(`cli-tokens.json`) 저장 위치 |
+| `WEBXTERM_CLI_TOKEN_DAYS` | `30` | 터미널 CLI 토큰 유효 기간: 마지막 사용 후 일 수 (1~90). 계속 써도 발급 후 90일이면 다시 로그인 |
 
 터미널 셸에는 `GITLAB_*`, `WEBXTERM_*`, `HOST`, `PORT`, systemd 내부 변수를 넘기지 않는다.
 `LANG` 이 비어 있으면 `C.UTF-8` 로 채운다.

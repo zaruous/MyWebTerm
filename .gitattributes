@@ -4,3 +4,5 @@
 .env.example text eol=lf
 deploy/Dockerfile text eol=lf
 *.ps1 text eol=crlf
+# CLI 는 Linux 에서 셔뱅(#!/usr/bin/env node)으로 실행되므로 Windows 체크아웃에서도 LF 로 둔다
+cli/** text eol=lf
