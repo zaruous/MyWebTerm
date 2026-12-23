@@ -36,7 +36,7 @@ export function ack(id, at = Date.now()) {
   if (typeof id !== 'string') return;
   acks.set(id, at);
   if (sock?.readyState !== 1) return;
-  try { sock.send(JSON.stringify({ t: 'ack', id })); } catch {}
+  try { sock.send(JSON.stringify({ t: 'ack', id, ago: Math.max(0, Date.now() - at) })); } catch {}
 }
 export function setVisibleTerminals(ids) {
   if (ids.join() === visibleIds.join()) return;

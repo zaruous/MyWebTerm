@@ -117,7 +117,7 @@ class Session extends EventEmitter {
     this.lastInput = 0; // 사용자가 마지막으로 키를 입력한 시각
     this.bellAt = 0; // 확인하지 않은 벨의 시각(0 = 없음). 화면의 초록 표시
     this.notifiedAt = 0; // 마지막으로 알린(안내 막대·푸시) 시각
-    this.ackAt = 0; // 마지막으로 확인한 시각
+    this.ackSeq = 0; // 확인한 횟수(벨을 판단하는 사이 확인했는지 보는 용도)
     this.term.onBell(() => this.emit('bell'));
     this.term.parser.registerOscHandler(9, (d) => { if (!/^\d+(;|$)/.test(d)) this.emit('bell'); return true; });
     this.term.parser.registerOscHandler(777, (d) => { if (d.startsWith('notify;')) this.emit('bell'); return true; });

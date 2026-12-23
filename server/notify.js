@@ -11,6 +11,8 @@ const ECHO_MS = 1000; // 키 입력 직후의 벨은 입력에 대한 반응(Tab
 const PRESENT_MS = 60_000; // 이 시간 안에 조작한 화면만 '보고 있다'고 친다
 const REPEAT_MS = 10_000; // 아직 확인하지 않은 터미널이 연달아 울릴 때 다시 알리는 최소 간격
 
+const SKIP_MS = 2000; // 꺼 둠·집중 시간으로 판단한 뒤 이 시간 동안은 벨마다 설정을 다시 읽지 않는다
+
 const BODY = '작업이 끝났거나 확인을 기다립니다';
 
 const minutes = (hhmm) => { const m = /^(\d\d):(\d\d)$/.exec(hhmm); return m ? Number(m[1]) * 60 + Number(m[2]) : NaN; };
@@ -56,23 +58,34 @@ export class Notifier {
     // 보고 있어서 조용히 표시만 한 벨은 notifiedAt 을 건드리지 않는다 → 자리를 비운 뒤 울린 벨의 알림을 막지 않는다.
     const prev = s.notifiedAt || 0;
     let loud = !this.watching(s, now) && !(prev && now - prev < REPEAT_MS);
+    // 바이너리 cat 처럼 벨이 쏟아질 때 벨마다 설정 파일을 읽으면 서버 전체가 느려진다 → 할 일이 없으면 읽기 전에 끝낸다
+    if (s.bellBusy || (s.bellAt && !loud) || now < (s.bellSkipUntil || 0)) return;
     if (loud) s.notifiedAt = now;
     const user = s.owner === 'local' ? { local: true } : { id: Number(s.owner.slice(1)) };
-    const st = await userSettings(user);
+    const { ackSeq, lastInput } = s; // 설정을 읽는 사이 확인하거나 입력했는지 본다
+    s.bellBusy = true;
+    let st;
+    try { st = await userSettings(user); } finally { s.bellBusy = false; }
     const undo = () => { if (loud && s.notifiedAt === now) s.notifiedAt = prev; };
-    if (!st.notifyBell || !this.manager.get(s.id) || (s.ackAt || 0) > now) { undo(); return; } // 꺼 둠 · 닫힘 · 그사이 확인함
+    if (!st.notifyBell) { undo(); s.bellSkipUntil = now + SKIP_MS; return; }
+    if (!this.manager.get(s.id) || s.ackSeq !== ackSeq || s.lastInput !== lastInput) { undo(); return; } // 닫힘 · 그사이 확인하거나 입력함
     if (!s.bellAt) { s.bellAt = now; this.manager.notify('update', s); } // 표시는 항상 남긴다
-    if (loud && inQuiet(st, date)) { undo(); loud = false; } // 집중 시간: 표시만. 끝난 뒤 몰아서 보내지 않는다
+    if (loud && inQuiet(st, date)) { undo(); loud = false; s.bellSkipUntil = now + SKIP_MS; } // 집중 시간: 표시만. 끝난 뒤 몰아서 보내지 않는다
     if (!loud) return;
     this.manager.emit('change', { type: 'bell', owner: s.owner, id: s.id, name: s.name });
     await this.push(s.owner, { title: s.name, body: BODY, id: s.id }, { topic: s.id.replaceAll('-', '') });
   }
 
-  /** 그 터미널을 확인했다 → 모든 기기에서 표시를 지운다 */
-  ack(s) {
+  /**
+   * 그 터미널을 확인했다 → 모든 기기에서 표시를 지운다. ago = 확인한 지 몇 ms 지났나(재연결 때 늦게 온 확인).
+   * 늦게 온 확인은 그 뒤에 울린 벨을 남긴다. 방금 한 확인은 시각을 비교하지 않는다(서버 시계가 뒤로 맞춰져도 지워지게).
+   */
+  ack(s, ago = 0) {
     if (!s) return;
-    s.ackAt = Date.now();
+    if (ago >= 1000 && s.bellAt > this.now().getTime() - ago) return;
+    s.ackSeq = (s.ackSeq || 0) + 1;
     s.notifiedAt = 0;
+    s.bellSkipUntil = 0;
     if (s.bellAt) { s.bellAt = 0; this.manager.notify('update', s); }
   }
 
@@ -88,7 +101,12 @@ export class Notifier {
         if (m.active === true) v.at = Date.now();
       },
       // 사용자가 그 터미널을 직접 골랐다(탭·터미널을 누름, 목록·안내 막대·푸시로 엶). 주인의 터미널만
-      ack: (m) => { if (typeof m.id === 'string') this.ack(this.manager.getOwned(m.id, owner)); },
+      // 기기 시계가 달라도 되게 시각 대신 경과 시간(ago)으로 받는다
+      ack: (m) => {
+        if (typeof m.id !== 'string') return;
+        const ago = Number.isFinite(m.ago) ? Math.min(Math.max(m.ago, 0), 60_000) : 0;
+        this.ack(this.manager.getOwned(m.id, owner), ago);
+      },
       close: () => this.viewers.delete(v),
     };
   }
