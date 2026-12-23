@@ -335,11 +335,12 @@ function attachEvents(ws, owner) {
   manager.on('change', onChange);
   const viewer = notifier.attach(owner);
   ws.on('close', () => { manager.off('change', onChange); viewer.close(); });
-  // ping = 살아 있는지 확인(휴대폰이 앱으로 돌아왔을 때), view = 지금 보이는 터미널. 다른 메시지는 받지 않는다.
+  // ping = 살아 있는지 확인(휴대폰이 앱으로 돌아왔을 때), view = 지금 보이는 터미널, ack = 확인한 터미널. 다른 메시지는 받지 않는다.
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (m?.t === 'ping') send(ws, { type: 'pong' });
     else if (m?.t === 'view') viewer.view(m);
+    else if (m?.t === 'ack') viewer.ack(m);
   });
 }
 

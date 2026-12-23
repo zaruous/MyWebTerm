@@ -35,6 +35,9 @@ const CWD_TIMEOUT_MS = 2000;
 // xterm 이 스스로 보내는 응답(포커스 보고, 커서 위치·장치 속성·색 응답). 사용자의 키 입력으로 치지 않는다
 const AUTO_REPLY = /^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]*[cRn]|\x1b\[\?[\d;]*\$y|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
 
+// 마우스 보고(마우스를 쓰는 앱 위에서 움직이기만 해도 온다). 키 입력·벨 확인으로 치지 않는다. 누르기는 화면이 따로 확인으로 알린다
+const MOUSE_REPORT = /^(?:\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[M[\s\S]{3})+$/;
+
 import { insideHome } from './accounts.js';
 
 function defaultShell(account) {
@@ -112,7 +115,9 @@ class Session extends EventEmitter {
     // 벨: 작업이 끝났거나 확인을 기다린다는 신호(알릴지는 notify.js 가 정한다). 데스크톱 알림 시퀀스도 벨로 본다.
     // 보낸 글은 알림에 쓰지 않는다(잠금 화면에 보일 수 있음). OSC 9;4 는 진행률 표시라 뺀다.
     this.lastInput = 0; // 사용자가 마지막으로 키를 입력한 시각
-    this.bellAt = 0; // 아직 읽지 않은 알림 시각(0 = 없음)
+    this.bellAt = 0; // 확인하지 않은 벨의 시각(0 = 없음). 화면의 초록 표시
+    this.notifiedAt = 0; // 마지막으로 알린(안내 막대·푸시) 시각
+    this.ackAt = 0; // 마지막으로 확인한 시각
     this.term.onBell(() => this.emit('bell'));
     this.term.parser.registerOscHandler(9, (d) => { if (!/^\d+(;|$)/.test(d)) this.emit('bell'); return true; });
     this.term.parser.registerOscHandler(777, (d) => { if (d.startsWith('notify;')) this.emit('bell'); return true; });
@@ -198,7 +203,7 @@ class Session extends EventEmitter {
 
   write(data) {
     if (this.exited) return;
-    if (!AUTO_REPLY.test(data)) this.lastInput = Date.now();
+    if (!AUTO_REPLY.test(data) && !MOUSE_REPORT.test(data)) { this.lastInput = Date.now(); if (this.bellAt) this.emit('input'); } // 입력 = 벨 확인
     this.pty.write(data);
   }
 
@@ -347,6 +352,7 @@ export class SessionManager extends EventEmitter {
     // 활동(출력)마다 목록을 알리면 과하므로 meta 변경만 알린다
     s.on('meta', () => this.notify('update', s));
     s.on('bell', () => this.emit('bell', s));
+    s.on('input', () => this.emit('input', s));
     this.notify('create', s);
     return s;
   }

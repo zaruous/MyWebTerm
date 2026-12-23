@@ -36,6 +36,10 @@ export const DEFAULTS = {
   bgScope: 'terminal',
   notifyBell: true, // 터미널 벨(작업 완료·확인 대기) 알림
   notifySound: false, // 화면이 열려 있을 때 알림 소리
+  quietEnabled: false, // 집중 시간: 푸시·소리·안내 막대를 막고 초록 표시만 남긴다(판단은 서버)
+  quietStart: '22:00',
+  quietEnd: '08:00',
+  timeZone: '', // 집중 시간을 계산할 시간대(IANA). 집중 시간을 고칠 때 이 기기의 시간대를 넣는다
   commands: [], // 명령 팔레트에 등록한 명령 [{ name, cmd, run }] (run = 바로 실행, 아니면 입력만)
   sessionOrder: [], // 사이드 패널 터미널 순서(세션 id). 없는 터미널은 만든 순서로 뒤에 붙는다
 };
@@ -54,6 +58,9 @@ export const isTouch = window.matchMedia?.('(pointer: coarse)').matches ?? false
 export const fontMobileRange = (s) => [Math.min(s.fontMobileMin, s.fontMobileMax), Math.max(s.fontMobileMin, s.fontMobileMax)];
 export const fontSizeMobileOf = (s) => { const [lo, hi] = fontMobileRange(s); return Math.min(hi, Math.max(lo, s.fontSizeMobile || s.fontSize)); };
 export const fontSizeOf = (s) => (isTouch ? fontSizeMobileOf(s) : s.fontSize);
+
+// 이 기기(브라우저)의 시간대. 모르면 ''
+export const deviceTimeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 
 // 배경을 실제로 그릴지 / 이미지 주소(bgVersion 으로 캐시 무효화)
 export const bgActive = (s) => s.bgEnabled && s.bgVersion > 0;

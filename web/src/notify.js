@@ -1,6 +1,6 @@
 // 작업 완료 알림(화면 쪽)
-// - 지금 보이는 터미널과 조작 여부를 서버에 알린다(보고 있는 터미널은 알리지 않게)
-// - 이 기기의 푸시 구독 켜기·끄기, 읽지 않은 터미널 표시, 알림을 눌러 연 터미널
+// - 지금 보이는 터미널과 조작 여부를 서버에 알린다(보고 있는 터미널은 표시만 하고 알리지 않게)
+// - 확인하지 않은 터미널 표시(초록)와 확인(ack), 이 기기의 푸시 구독 켜기·끄기, 알림을 눌러 연 터미널
 import { useSyncExternalStore } from 'react';
 import { api } from './api.js';
 
@@ -18,7 +18,26 @@ function report() {
   try { sock.send(JSON.stringify({ t: 'view', ids: document.hidden ? [] : visibleIds, active })); } catch {}
   reportedAt = Date.now();
 }
-export function setViewSocket(ws) { sock = ws; report(); }
+export function setViewSocket(ws) {
+  sock = ws;
+  report();
+  const now = Date.now();
+  for (const [id, at] of [...acks]) { acks.delete(id); if (now - at < ACK_KEEP_MS) ack(id, at); }
+}
+// 최근에 확인한 터미널. 휴대폰에서 푸시를 눌러 돌아온 순간에는 소켓이 끊겼거나 죽은 채 열려 있을 수 있어, 다시 연결되면 한 번 더 보낸다
+const ACK_KEEP_MS = 30_000;
+const acks = new Map(); // id → 확인한 시각
+/**
+ * 그 터미널을 확인했다고 서버에 알린다(초록 표시가 모든 기기에서 사라진다).
+ * 사용자가 그 터미널을 직접 골랐을 때만 부른다: 탭·터미널을 누름, 목록·안내 막대·푸시 알림으로 엶.
+ * 마우스 이동, 화면에 보이는 것, 창으로 돌아온 것, 새로고침으로는 부르지 않는다. 입력은 서버가 스스로 확인으로 친다.
+ */
+export function ack(id, at = Date.now()) {
+  if (typeof id !== 'string') return;
+  acks.set(id, at);
+  if (sock?.readyState !== 1) return;
+  try { sock.send(JSON.stringify({ t: 'ack', id })); } catch {}
+}
 export function setVisibleTerminals(ids) {
   if (ids.join() === visibleIds.join()) return;
   visibleIds = ids;
@@ -28,7 +47,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) touc
 const touched = () => { touchedAt = Date.now(); if (touchedAt - reportedAt >= REPORT_MS) report(); };
 for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove']) window.addEventListener(ev, touched, { capture: true, passive: true });
 
-// ---- 읽지 않은 터미널 ----
+// ---- 확인하지 않은 터미널 ----
 const makeStore = (value) => {
   const subs = new Set();
   return {
@@ -45,7 +64,7 @@ export function setUnread(ids) {
   const next = new Set(ids);
   unread.set(next);
   document.title = next.size ? `(${next.size}) webxterm` : 'webxterm';
-  // 읽은 터미널의 휴대폰 알림은 내린다
+  // 확인한 터미널의 휴대폰 알림은 내린다
   for (const id of old) {
     if (!next.has(id)) registration().then((r) => r?.getNotifications({ tag: id })).then((l) => l?.forEach((n) => n.close())).catch(() => {});
   }

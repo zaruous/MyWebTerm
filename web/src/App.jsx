@@ -11,7 +11,7 @@ import { loadSettings, getSettings, useSettings, bgActive, bgUrl, themeOf, withA
 import { useKeybar, toggleKeybar } from './KeyBar.jsx';
 import { api, wsUrl, rememberCwd, checkAuth, logout } from './api.js';
 import { onWake, PROBE_MS } from './wake.js';
-import { setViewSocket, setVisibleTerminals, setUnread, useUnread, beep, initPush, releasePush, takeOpenRequest, setOpener } from './notify.js';
+import { setViewSocket, setVisibleTerminals, setUnread, useUnread, ack, beep, initPush, releasePush, takeOpenRequest, setOpener } from './notify.js';
 
 const LAYOUT_KEY = 'webxterm.layout.v1';
 
@@ -89,7 +89,7 @@ function NoticeBar({ onOpen }) {
   const [n, setN] = useState(null);
   useEffect(() => {
     noticeHost.show = (m) => {
-      if (document.hidden) return; // 안 보이는 화면은 푸시와 목록의 점으로
+      if (document.hidden) return; // 안 보이는 화면은 푸시와 초록 표시로
       setN({ id: m.id, name: m.name, key: Date.now() });
       navigator.vibrate?.([80, 60, 80]);
       if (getSettings().notifySound) beep();
@@ -101,7 +101,7 @@ function NoticeBar({ onOpen }) {
   return (
     <div className="notice" role="status">
       <button className="notice-main" onClick={() => { setN(null); onOpen(n.id); }}>
-        <span className="dot bell" /><b>{n.name}</b><span>작업이 끝났거나 확인을 기다립니다</span>
+        <span className="bell-mark" /><b>{n.name}</b><span>작업이 끝났거나 확인을 기다립니다</span>
       </button>
       <button className="icon-btn" title="닫기" onClick={() => setN(null)}>×</button>
     </div>
@@ -223,7 +223,9 @@ function TerminalTab(props) {
     else if (choice === 'kill') api.remove(props.params?.sessionId || props.api.id).catch((e) => alert(`종료하지 못했습니다: ${e.message}`));
   };
   if (isPreview(props.api.id)) return <DockviewDefaultTab {...props} />; // 미리보기 탭: 이름 변경·종료 확인 없음
-  if (!editing) return <DockviewDefaultTab {...props} onDoubleClick={start} closeActionOverride={askClose} data-bell={bell || undefined} title="더블클릭: 이름 변경" />;
+  // 탭을 누르면 그 터미널을 확인한 것으로 친다(닫기 버튼은 빼고)
+  const onClick = (e) => { if (!e.target.closest?.('.dv-default-tab-action')) ack(props.api.id); };
+  if (!editing) return <DockviewDefaultTab {...props} onClick={onClick} onDoubleClick={start} closeActionOverride={askClose} data-bell={bell || undefined} title={bell ? '확인할 내용이 있습니다 · 더블클릭: 이름 변경' : '더블클릭: 이름 변경'} />;
   return (
     <div className="dv-default-tab tab-rename" onMouseDown={(e) => e.stopPropagation()} onDragStart={(e) => e.preventDefault()}>
       <input
@@ -331,8 +333,11 @@ export default function App() {
     });
   }, [syncOpen]);
 
+  // 사용자가 터미널을 골라 여는 길(목록·안내 막대·푸시 알림·밀기·팔레트)은 모두 여기를 지난다 → 그 터미널만 확인 처리.
+  // 새로고침 때의 레이아웃 복원은 여기를 지나지 않는다
   const openSession = useCallback((id, where = {}) => {
     if (!dock) return;
+    ack(id);
     const s = sessionsRef.current.find((x) => x.id === id);
     const existing = dock.getPanel(id);
     if (existing && !where.direction && !where.group) { existing.api.setActive(); return; }
