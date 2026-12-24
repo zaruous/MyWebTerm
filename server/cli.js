@@ -150,8 +150,10 @@ export async function handleCliPublic(req, res, pathname) {
     return res.end([
       'webxterm 터미널 클라이언트 (Windows·Linux, Node.js 22 이상)',
       '',
-      '설치 / 업데이트:',
+      '설치:',
       '  npm i -g <이 주소>/webxterm-cli.tgz',
+      '업데이트:',
+      '  webxterm update                  (0.1.3 부터. 그 전 버전은 설치 명령을 다시 실행)',
       '',
       '사용:',
       '  webxterm login <webxterm 주소>   처음 한 번, 브라우저에서 허용',

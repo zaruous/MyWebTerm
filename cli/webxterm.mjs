@@ -7,6 +7,7 @@ import path from 'node:path';
 import http from 'node:http';
 import readline from 'node:readline/promises';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -98,7 +99,7 @@ async function updateNotice(base) {
     } catch { return; }
   }
   if (s.latest && newer(s.latest, VERSION)) {
-    console.error(`새 버전이 있습니다: ${VERSION} → ${s.latest}  업데이트: npm i -g ${new URL('cli/webxterm-cli.tgz', base)}`);
+    console.error(`새 버전이 있습니다: ${VERSION} → ${s.latest}  업데이트: webxterm update`);
   }
 }
 
@@ -249,6 +250,65 @@ async function cmdWhoami(args, opts) {
   if (me) console.log(`기기: ${me.name} (토큰 만료: ${new Date(me.expiresAt).toLocaleString()})`);
 }
 
+// ---- 업데이트 ----
+// 지금 실행 중인 CLI 가 설치된 npm prefix. 기본 위치가 아니어도(nvm·--prefix) 같은 곳을 업데이트하려고 구한다.
+// npm 전역 설치 구조(<prefix>/lib/node_modules/webxterm-cli, Windows 는 <prefix>\node_modules\webxterm-cli)가 아니면 null
+function installDir() {
+  try { return path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))); } catch { return null; }
+}
+function installPrefix() {
+  const dir = installDir();
+  if (!dir || path.basename(dir) !== 'webxterm-cli' || path.basename(path.dirname(dir)) !== 'node_modules') return null;
+  const up = path.dirname(path.dirname(dir));
+  if (process.platform === 'win32') return up;
+  return path.basename(up) === 'lib' ? path.dirname(up) : null;
+}
+
+// 서버가 내려주는 CLI 버전을 바로 확인해, 더 새로우면 npm 으로 이 CLI 를 다시 설치한다(로그인 없이도 된다)
+async function cmdUpdate(args, opts) {
+  const c = loadConfig();
+  const base = opts.server ? normalizeBase(opts.server) : c.current;
+  if (!base) die('서버 주소가 없습니다. 실행하세요: webxterm update --server https://<webxterm 주소>/');
+  let latest;
+  try {
+    const r = await fetch(new URL('cli/version.json', base), { signal: AbortSignal.timeout(10_000), redirect: 'manual', headers: { 'User-Agent': `webxterm-cli/${VERSION}` } });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && typeof d.version === 'string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(d.version)) latest = d.version;
+  } catch (e) { die(`서버에 연결하지 못했습니다(${base}): ${e.cause?.code || (e.name === 'TimeoutError' ? '시간 초과' : e.message)}`); }
+  if (!latest) die(`서버에서 CLI 버전을 확인하지 못했습니다(${base}).`);
+  // 업데이트 알림이 같은 내용을 다시 확인하지 않게 적어 둔다
+  const remember = () => { try { const n = loadConfig(); if (n.servers[base]) { n.servers[base].latest = latest; n.servers[base].checkedAt = Date.now(); saveConfig(n); } } catch {} };
+  if (!newer(latest, VERSION) && !opts.force) {
+    remember();
+    console.log(`이미 최신입니다: ${VERSION} (서버 ${latest})`);
+    return;
+  }
+
+  const url = new URL('cli/webxterm-cli.tgz', base).toString();
+  const manual = `npm i -g ${url}`;
+  const prefix = installPrefix();
+  if (!prefix) die(`npm 으로 전역 설치한 CLI 가 아니어서 자동으로 업데이트할 수 없습니다. 직접 실행하세요: ${manual}`);
+  const win = process.platform === 'win32';
+  // Windows 의 npm 은 npm.cmd 라 셸을 거쳐야 한다 → 셸이 해석할 글자가 든 주소·경로는 넘기지 않는다
+  if (win && (/[^\w.\-~:/\[\]@]/.test(url) || /["%&|<>^!]/.test(prefix))) die(`이 주소·설치 경로로는 자동으로 업데이트할 수 없습니다. 직접 실행하세요: ${manual}`);
+  const same = latest === VERSION;
+  console.log(same ? `다시 설치합니다: ${latest}` : `업데이트합니다: ${VERSION} → ${latest}`);
+  const code = await new Promise((res) => {
+    const p = win
+      ? spawn(`npm i -g --prefix "${prefix}" ${url}`, { stdio: 'inherit', shell: true })
+      : spawn('npm', ['i', '-g', '--prefix', prefix, url], { stdio: 'inherit' });
+    p.on('error', () => res(-1));
+    p.on('exit', (n) => res(n ?? 1));
+  });
+  if (code === -1) die(`npm 을 실행하지 못했습니다. 직접 실행하세요: ${manual}`);
+  if (code !== 0) die(`npm 이 실패했습니다(코드 ${code}). 직접 실행하세요: ${manual}`);
+  let now = null;
+  try { now = JSON.parse(fs.readFileSync(path.join(installDir(), 'package.json'), 'utf8')).version; } catch {}
+  if (now !== latest) die(`설치는 끝났지만 이 CLI 의 버전이 ${now || '?'} 입니다(기대 ${latest}). 확인: webxterm --version`);
+  remember();
+  console.log(same ? `다시 설치했습니다: ${latest}` : `업데이트했습니다: ${VERSION} → ${latest}`);
+}
+
 async function cmdLs(args, opts) { printSessions(await sessions(server(opts))); }
 
 async function cmdNew(args, opts) {
@@ -314,6 +374,15 @@ function attach(srv, session, opts) {
     const size = () => ({ cols: out.columns || 80, rows: out.rows || 24 });
     const sendMsg = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
     const title = (t) => out.write(`\x1b]0;${t.replace(/[\x00-\x1f\x7f-\x9f]/g, '')}\x07`); // C0·C1 제어 문자 제거
+    // 서버 터미널이 Windows(ConPTY)면 시작할 때 win32-input-mode(ESC[?9001h)를 켜 달라고 한다. 이걸 로컬 터미널에 넘기면
+    // 이 창의 키 입력 방식이 바뀌어 방향키·Ctrl+] 가 깨지므로 걸러 낸다. 메시지 끝에서 잘린 조각은 다음 메시지와 이어 본다.
+    let held = '';
+    const toLocal = (d) => {
+      d = held + d; held = '';
+      const cut = /\x1b(?:\[(?:\?(?:9(?:0(?:0(?:1)?)?)?)?)?)?$/.exec(d);
+      if (cut) { held = cut[0]; d = d.slice(0, cut.index); }
+      return d.replace(/\x1b\[\?9001[hl]/g, '');
+    };
     const requestSnap = () => { const { cols, rows } = size(); sendMsg({ t: 'snap', seq: ++seq, lines, cols, rows, exact: true }); };
 
     const finish = (msg, err) => {
@@ -371,14 +440,15 @@ function attach(srv, session, opts) {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         pongAt = Date.now();
         if (!m || typeof m !== 'object') return;
-        if (m.t === 'out') { if (typeof m.d === 'string') out.write(m.d); }
+        if (m.t === 'out') { if (typeof m.d === 'string') out.write(toLocal(m.d)); }
         else if (m.t === 'snap') {
           if (m.seq !== 0 && m.seq !== seq) return; // 지난 요청의 응답
           if (typeof m.data !== 'string') return;
           // 처음 붙을 때는 보이는 화면만 지우고, 다시 맞출 때(재연결·밀림 복구)는 로컬 스크롤 기록도 지워 중복을 막는다
           out.write(`${RESET_MODES}\x1b[H\x1b[2J${gotSnap ? '\x1b[3J' : ''}`);
           gotSnap = true;
-          out.write(m.data);
+          held = '';
+          out.write(toLocal(m.data));
           if (exitCode !== undefined) finish(`[터미널이 종료되었습니다 (코드 ${exitCode ?? '?'})]`); // 종료된 터미널: 마지막 화면을 보여 준 뒤 끝냄
         } else if (m.t === 'size') {
           // 다른 화면(휴대폰·브라우저)이 크기를 가져가면 그 크기로 그려져 이 창에서는 어긋나 보인다 → 제목에 표시.
@@ -453,6 +523,7 @@ const HELP = `webxterm ${VERSION} — webxterm 터미널에 로컬 터미널로 
   webxterm rm <대상>             터미널 종료
   webxterm whoami                로그인한 서버·계정
   webxterm logout                이 기기의 토큰 취소
+  webxterm update                서버의 새 버전으로 이 CLI 업데이트
 
 옵션:
   -s, --server <주소>            다른 서버 (기본: 마지막으로 로그인한 서버)
@@ -461,6 +532,7 @@ const HELP = `webxterm ${VERSION} — webxterm 터미널에 로컬 터미널로 
   --name <기기 이름>             login: 웹 설정에 보일 이 기기 이름 (기본: 컴퓨터 이름)
   --no-browser                   login: 브라우저를 열지 않고 주소만 출력
   -y, --yes                      rm: 확인 없이
+  --force                        update: 같은 버전이어도 다시 설치
 
 붙은 상태에서 Ctrl+] 를 누르면 빠져나온다(터미널은 서버에서 계속 실행).
 짧은 이름 wxt 도 같다.`;
@@ -468,7 +540,7 @@ const HELP = `webxterm ${VERSION} — webxterm 터미널에 로컬 터미널로 
 function parse(argv) {
   const args = [], opts = {};
   const alias = { s: 'server', y: 'yes', h: 'help', v: 'version' };
-  const flags = new Set(['yes', 'help', 'version', 'no-attach', 'no-browser']);
+  const flags = new Set(['yes', 'help', 'version', 'no-attach', 'no-browser', 'force']);
   const valued = new Set(['server', 'lines', 'cwd', 'name']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -489,6 +561,7 @@ function parse(argv) {
 const COMMANDS = {
   login: cmdLogin, logout: cmdLogout, whoami: cmdWhoami,
   ls: cmdLs, list: cmdLs, attach: cmdAttach, a: cmdAttach, new: cmdNew, rm: cmdRm, kill: cmdRm,
+  update: cmdUpdate, upgrade: cmdUpdate,
 };
 
 // 붙기 전에(화면이 바뀌기 전에) 업데이트 알림. 실패해도 명령은 그대로
@@ -508,7 +581,7 @@ async function main() {
   }
   const fn = COMMANDS[name];
   if (!fn) die(`알 수 없는 명령: ${name}\n\n${HELP}`);
-  if (!['login', 'logout'].includes(name)) await notice(opts);
+  if (!['login', 'logout', 'update', 'upgrade'].includes(name)) await notice(opts);
   return fn(args, opts);
 }
 

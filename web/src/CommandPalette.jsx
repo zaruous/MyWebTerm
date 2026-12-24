@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSettings, updateSettings } from './settings.js';
+import { ALL, allWorkspaces, commandIn, commandWorkspace, useWorkspace, workspaceName } from './workspace.js';
 import { askConfirm } from './ConfirmDialog.jsx';
 import { previewHost, previewInfo } from './PreviewView.jsx';
 
 // 명령 팔레트(Ctrl+Shift+P, 탭 바·키 막대의 ⌘ 버튼).
 // - 등록한 명령: 고르면 활성 터미널에 보낸다(바로 실행 또는 입력만). 설정과 같이 서버에 저장 → PC·휴대폰 공유
+//   지금 workspace 의 명령(과 '모든 workspace' 로 등록한 명령)만 나온다
 // - 앱 동작(새 터미널·분할·찾기·설정…)과 열 터미널 목록
 // - 입력한 글이 맞는 항목이 없어도 '터미널에 보내기'·'명령으로 등록' 으로 쓸 수 있다(휴대폰 키보드 대신 입력창)
 
@@ -23,10 +25,12 @@ function CommandForm({ initial, onSave, onCancel }) {
   const [name, setName] = useState(initial.name || '');
   const [cmd, setCmd] = useState(initial.cmd || '');
   const [run, setRun] = useState(initial.run !== false);
+  const st = useSettings();
+  const [ws, setWs] = useState(initial.ws);
   const cmdRef = useRef(null);
   useEffect(() => { cmdRef.current?.focus(); }, []);
   const ok = cmd.trim().length > 0;
-  const save = () => { if (ok) onSave({ name: name.trim() || cmd.trim().split('\n')[0].slice(0, 60), cmd: cmd.replace(/\s+$/, ''), run }); };
+  const save = () => { if (ok) onSave({ name: name.trim() || cmd.trim().split('\n')[0].slice(0, 60), cmd: cmd.replace(/\s+$/, ''), run, ws }); };
   return (
     <div className="cp-form" onKeyDown={(e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
@@ -40,6 +44,15 @@ function CommandForm({ initial, onSave, onCancel }) {
       />
       <div className="dlg-label">이름 (비우면 명령 첫 줄)</div>
       <input className="dlg-input" value={name} maxLength={60} placeholder="예: 깃 상태" onChange={(e) => setName(e.target.value)} />
+      {st.workspaces.length > 0 && (
+        <>
+          <div className="dlg-label">workspace</div>
+          <select className="dlg-input" value={ws} aria-label="workspace" onChange={(e) => setWs(e.target.value)}>
+            {allWorkspaces(st).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            <option value={ALL}>모든 workspace</option>
+          </select>
+        </>
+      )}
       <label className="dlg-check cp-run">
         <input type="checkbox" checked={run} onChange={(e) => setRun(e.target.checked)} />
         고르면 바로 실행 (끄면 입력만 해 두고 Enter 는 직접)
@@ -62,6 +75,7 @@ function CommandForm({ initial, onSave, onCancel }) {
 export default function CommandPalette({ actions, terminal, onClose, initialEdit }) {
   const st = useSettings();
   const commands = st.commands;
+  const ws = useWorkspace();
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const [edit, setEdit] = useState(initialEdit || null); // 양식: { index?, name, cmd, run }
@@ -74,8 +88,8 @@ export default function CommandPalette({ actions, terminal, onClose, initialEdit
 
   const items = useMemo(() => {
     const words = norm(q).split(/\s+/).filter(Boolean);
-    const cmdItems = commands.map((c, i) => ({
-      id: `cmd-${i}`, kind: 'cmd', index: i, label: c.name, hint: c.cmd.replace(/\n/g, ' ⏎ '), badge: c.run ? '실행' : '입력',
+    const cmdItems = commands.map((c, i) => ({ c, i })).filter(({ c }) => commandIn(c, ws)).map(({ c, i }, k) => ({
+      id: `cmd-${i}`, kind: 'cmd', index: i, first: k === 0, label: c.name, hint: c.cmd.replace(/\n/g, ' ⏎ '), badge: c.run ? '실행' : '입력',
       disabled: !terminal, run: () => sendCmd(c),
     }));
     const list = [...cmdItems, ...actions].filter((it) => match(it, words));
@@ -90,7 +104,7 @@ export default function CommandPalette({ actions, terminal, onClose, initialEdit
     }
     list.push({ id: 'add', label: '새 명령 등록…', hint: '자주 쓰는 명령을 저장해 두고 여기서 골라 실행', run: () => setEdit({ name: '', cmd: '', run: true }) });
     return list;
-  }, [q, commands, actions, terminal]);
+  }, [q, commands, ws, actions, terminal]);
 
   useEffect(() => { setSel(0); }, [q]);
   useEffect(() => {
@@ -99,6 +113,7 @@ export default function CommandPalette({ actions, terminal, onClose, initialEdit
 
   const pick = (it) => { if (!it || it.disabled) return; it.run(); };
   const saveCommand = (c) => {
+    if (edit.index == null && commands.length >= 50) { alert('명령은 모든 workspace를 합해 50개까지 등록할 수 있습니다'); return; }
     const next = [...commands];
     if (edit.index != null) next[edit.index] = c; else next.push(c);
     updateSettings({ commands: next.slice(0, 50) });
@@ -115,7 +130,8 @@ export default function CommandPalette({ actions, terminal, onClose, initialEdit
     inputRef.current?.focus();
   };
   const move = (i, d) => {
-    const j = i + d;
+    let j = i + d; // 다른 workspace 의 명령은 건너뛰고 보이는 이웃과 바꾼다
+    while (j >= 0 && j < commands.length && !commandIn(commands[j], ws)) j += d;
     if (j < 0 || j >= commands.length) return;
     const next = [...commands];
     [next[i], next[j]] = [next[j], next[i]];
@@ -126,7 +142,7 @@ export default function CommandPalette({ actions, terminal, onClose, initialEdit
     <div className="dlg-backdrop cp-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div className="dlg cp" role="dialog" aria-label="명령 팔레트">
         {edit ? (
-          <CommandForm initial={edit} onSave={saveCommand} onCancel={() => { setEdit(null); }} />
+          <CommandForm initial={{ ...edit, ws: edit.ws ?? ws }} onSave={saveCommand} onCancel={() => { setEdit(null); }} />
         ) : (
           <>
             <input
@@ -155,8 +171,8 @@ export default function CommandPalette({ actions, terminal, onClose, initialEdit
                   {it.badge && <span className={`cp-badge ${it.badge === '실행' ? 'run' : ''}`}>{it.badge}</span>}
                   {it.kind === 'cmd' && (
                     <span className="cp-tools" onClick={(e) => e.stopPropagation()}>
-                      <button type="button" title="위로" disabled={it.index === 0} onClick={() => move(it.index, -1)}>↑</button>
-                      <button type="button" title="수정" onClick={() => setEdit({ index: it.index, ...commands[it.index] })}>✎</button>
+                      <button type="button" title="위로" disabled={it.first} onClick={() => move(it.index, -1)}>↑</button>
+                      <button type="button" title="수정" onClick={() => setEdit({ index: it.index, ...commands[it.index], ws: commandWorkspace(commands[it.index]) })}>✎</button>
                       <button type="button" title="지우기" onClick={() => removeCommand(it.index)}>×</button>
                     </span>
                   )}
@@ -164,7 +180,7 @@ export default function CommandPalette({ actions, terminal, onClose, initialEdit
                 </li>
               ))}
             </ul>
-            <div className="cp-foot">↑↓ 이동 · Enter 선택 · Esc 닫기{!terminal && ' · 활성 터미널이 없어 명령은 보낼 수 없습니다'}</div>
+            <div className="cp-foot">↑↓ 이동 · Enter 선택 · Esc 닫기{st.workspaces.length > 0 && ` · workspace: ${workspaceName(ws)}`}{!terminal && ' · 활성 터미널이 없어 명령은 보낼 수 없습니다'}</div>
           </>
         )}
       </div>

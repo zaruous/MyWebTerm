@@ -40,6 +40,7 @@ export const logout = () => fetch(new URL('auth/logout', base), { method: 'POST'
 export const api = {
   create: (opts = {}) => req('POST', 'api/sessions', opts),
   rename: (id, name) => req('PATCH', `api/sessions/${id}`, { name }),
+  move: (id, workspace) => req('PATCH', `api/sessions/${id}`, { workspace }),
   remove: (id) => req('DELETE', `api/sessions/${id}`),
   // path 생략 = 홈 폴더, '' = 최상위(드라이브 목록 또는 /)
   dirs: (path) => req('GET', path == null ? 'api/dirs' : `api/dirs?path=${encodeURIComponent(path)}`),

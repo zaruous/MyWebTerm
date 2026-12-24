@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { getSettings, subscribeSettings, useSettings } from './settings.js';
+import { useWorkspace, commandIn } from './workspace.js';
 import { getRecent, subscribeRecent, clearRecent } from './recent.js';
 
 // 화면 키 막대 표시 여부
@@ -101,7 +102,8 @@ export default function KeyBar({ mods, onKey, onMod, onPalette, quickOpen, onQui
  * onPick(cmd, run), onRegister() 명령 등록(팔레트 열기)
  */
 export function QuickBar({ onPick, onRegister }) {
-  const { commands } = useSettings();
+  const ws = useWorkspace();
+  const commands = useSettings().commands.filter((c) => commandIn(c, ws)); // 지금 workspace 의 명령만
   const recent = useSyncExternalStore(subscribeRecent, getRecent);
   const reg = new Set(commands.map((c) => c.cmd));
   const rec = recent.filter((c) => !reg.has(c));

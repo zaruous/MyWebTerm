@@ -8,7 +8,7 @@ import { WebSocketServer } from 'ws';
 import { SessionManager, intEnv } from './sessions.js';
 import { initAccounts, describeAccounts, accountFor, ownerKey } from './accounts.js';
 import { handleDirs } from './dirs.js';
-import { handleSettings, userSettings } from './settings.js';
+import { handleSettings, userSettings, WORKSPACE_ID } from './settings.js';
 import { initAuth, authenticate, handleAuthRoute, sameOrigin, stripBase, bindSocket, htmlHeaders, commonHeaders, sessionAlive, appOrigins, allowFrame } from './auth.js';
 import { initCli, handleCliPublic, handleCliAuthorize, handleCliAuthed, flushCli } from './cli.js';
 import { initPreview, previewEnabled, previewOrigin, previewInfo, issuePreview, startPreviewServer } from './preview.js';
@@ -177,6 +177,7 @@ async function api(req, res, pathname, user) {
     const int = (v, lo, hi, d) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.trunc(v))) : d);
     const s = await manager.create({
       name: typeof body.name === 'string' ? body.name.slice(0, 80) : undefined,
+      workspace: typeof body.workspace === 'string' && WORKSPACE_ID.test(body.workspace) ? body.workspace : '',
       cwd: typeof body.cwd === 'string' ? body.cwd : undefined,
       cols: int(body.cols, 2, 1000, 120), rows: int(body.rows, 2, 500, 30),
       limit,
@@ -187,8 +188,12 @@ async function api(req, res, pathname, user) {
   }
   if (id && req.method === 'PATCH') {
     const body = await readBody(req);
-    if (typeof body?.name !== 'string') return json(res, 400, { error: 'bad body' });
-    const s = manager.rename(id, body.name, owner);
+    // name = 이름 변경, workspace = 다른 workspace 로 옮기기('' = 기본)
+    const move = typeof body?.workspace === 'string' && (body.workspace === '' || WORKSPACE_ID.test(body.workspace));
+    if (typeof body?.name !== 'string' && !move) return json(res, 400, { error: 'bad body' });
+    let s;
+    if (typeof body.name === 'string') s = manager.rename(id, body.name, owner);
+    if (move) s = manager.setWorkspace(id, body.workspace, owner);
     return s ? json(res, 200, s.info()) : json(res, 404, { error: 'no session' });
   }
   if (id && req.method === 'DELETE') {

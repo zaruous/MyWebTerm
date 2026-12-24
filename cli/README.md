@@ -8,8 +8,9 @@ webxterm 서버의 터미널에 **로컬 터미널 프로그램**(Windows Termin
 Node.js 22.4 이상이 필요하다. 패키지는 webxterm 서버가 직접 내려준다.
 
 ```
-npm i -g https://<webxterm 주소>/cli/webxterm-cli.tgz
-npm rm -g webxterm-cli
+npm i -g https://<webxterm 주소>/cli/webxterm-cli.tgz   # 설치
+webxterm update                                         # 업데이트(0.1.3 부터, 그 전 버전은 위 설치 명령을 다시 실행)
+npm rm -g webxterm-cli                                  # 제거
 ```
 
 ## 사용
@@ -22,6 +23,7 @@ webxterm new [이름]                       # 새 터미널을 만들고 붙기
 webxterm rm <번호|이름>                   # 터미널 종료
 webxterm whoami                           # 로그인한 서버·계정
 webxterm logout                           # 이 기기의 토큰 취소
+webxterm update                           # 서버의 새 버전으로 이 CLI 업데이트
 ```
 
 - 짧은 이름 `wxt` 도 같다. 인자 없이 `webxterm` 만 치면 `attach` 와 같다.

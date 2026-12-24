@@ -88,11 +88,12 @@ export async function resolveCwd(cwd, account, timeoutMs = CWD_TIMEOUT_MS) {
 }
 
 class Session extends EventEmitter {
-  constructor({ name, cwd, cols = 120, rows = 30, shell, args, scrollback, account, tallRows = 0 }) {
+  constructor({ name, workspace = '', cwd, cols = 120, rows = 30, shell, args, scrollback, account, tallRows = 0 }) {
     super();
     this.id = randomUUID();
     this.owner = account?.key ?? 'local'; // 이 터미널의 주인(목록·열기·이름 변경·종료는 주인만)
     this.name = name;
+    this.workspace = workspace; // 화면에서 나누어 보는 단위(settings.js workspaces 의 id, '' = 기본). 권한과는 무관
     this.cwd = cwd; // SessionManager.create 가 resolveCwd 로 확인한 경로
     this.shell = shell || defaultShell(account);
     this.createdAt = Date.now();
@@ -194,7 +195,7 @@ class Session extends EventEmitter {
 
   info() {
     return {
-      id: this.id, name: this.name, title: this.title || '', cwd: this.cwd, shell: this.shell,
+      id: this.id, name: this.name, workspace: this.workspace, title: this.title || '', cwd: this.cwd, shell: this.shell,
       createdAt: this.createdAt, lastActivity: this.lastActivity,
       exited: this.exited, exitCode: this.exitCode, clients: this.clients.size,
       cols: this.cols, rows: this.rows, bellAt: this.bellAt,
@@ -362,6 +363,14 @@ export class SessionManager extends EventEmitter {
     const s = this.getOwned(id, owner);
     if (!s) return null;
     s.name = String(name).trim().slice(0, 80) || s.name;
+    this.notify('update', s);
+    return s;
+  }
+
+  setWorkspace(id, workspace, owner) {
+    const s = this.getOwned(id, owner);
+    if (!s) return null;
+    s.workspace = workspace;
     this.notify('update', s);
     return s;
   }
