@@ -1,6 +1,6 @@
 {
   "name": "webxterm-cli",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "webxterm 서버의 터미널에 로컬 터미널(Windows·Linux)로 붙는 클라이언트",
   "type": "module",
   "bin": {

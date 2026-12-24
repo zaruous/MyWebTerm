@@ -314,6 +314,15 @@ function attach(srv, session, opts) {
     const size = () => ({ cols: out.columns || 80, rows: out.rows || 24 });
     const sendMsg = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
     const title = (t) => out.write(`\x1b]0;${t.replace(/[\x00-\x1f\x7f-\x9f]/g, '')}\x07`); // C0·C1 제어 문자 제거
+    // 서버 터미널이 Windows(ConPTY)면 시작할 때 win32-input-mode(ESC[?9001h)를 켜 달라고 한다. 이걸 로컬 터미널에 넘기면
+    // 이 창의 키 입력 방식이 바뀌어 방향키·Ctrl+] 가 깨지므로 걸러 낸다. 메시지 끝에서 잘린 조각은 다음 메시지와 이어 본다.
+    let held = '';
+    const toLocal = (d) => {
+      d = held + d; held = '';
+      const cut = /\x1b(?:\[(?:\?(?:9(?:0(?:0(?:1)?)?)?)?)?)?$/.exec(d);
+      if (cut) { held = cut[0]; d = d.slice(0, cut.index); }
+      return d.replace(/\x1b\[\?9001[hl]/g, '');
+    };
     const requestSnap = () => { const { cols, rows } = size(); sendMsg({ t: 'snap', seq: ++seq, lines, cols, rows, exact: true }); };
 
     const finish = (msg, err) => {
@@ -371,14 +380,15 @@ function attach(srv, session, opts) {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         pongAt = Date.now();
         if (!m || typeof m !== 'object') return;
-        if (m.t === 'out') { if (typeof m.d === 'string') out.write(m.d); }
+        if (m.t === 'out') { if (typeof m.d === 'string') out.write(toLocal(m.d)); }
         else if (m.t === 'snap') {
           if (m.seq !== 0 && m.seq !== seq) return; // 지난 요청의 응답
           if (typeof m.data !== 'string') return;
           // 처음 붙을 때는 보이는 화면만 지우고, 다시 맞출 때(재연결·밀림 복구)는 로컬 스크롤 기록도 지워 중복을 막는다
           out.write(`${RESET_MODES}\x1b[H\x1b[2J${gotSnap ? '\x1b[3J' : ''}`);
           gotSnap = true;
-          out.write(m.data);
+          held = '';
+          out.write(toLocal(m.data));
           if (exitCode !== undefined) finish(`[터미널이 종료되었습니다 (코드 ${exitCode ?? '?'})]`); // 종료된 터미널: 마지막 화면을 보여 준 뒤 끝냄
         } else if (m.t === 'size') {
           // 다른 화면(휴대폰·브라우저)이 크기를 가져가면 그 크기로 그려져 이 창에서는 어긋나 보인다 → 제목에 표시.
