@@ -99,7 +99,6 @@ function BackgroundSection({ s, set }) {
 
   return (
     <section>
-      <h3>배경</h3>
       <div
         className={`bg-drop ${over ? 'over' : ''}`}
         onDragOver={(e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); setOver(true); } }}
@@ -169,7 +168,6 @@ function NotifySection({ s, set }) {
     + (s.quietEnabled ? ` · 기준 ${zone}` : '');
   return (
     <section>
-      <h3>알림</h3>
       <Row label="작업 완료 알림" hint="터미널이 벨을 울리면(작업 끝, 확인 대기) 그 터미널을 초록으로 표시합니다. 탭이나 터미널을 누르거나 입력하면 지워집니다. 보고 있는 터미널은 표시만 합니다. 예: npm run build; printf '\a'">
         <Toggle label="작업 완료 알림" checked={s.notifyBell} onChange={(v) => set({ notifyBell: v })} />
       </Row>
@@ -196,6 +194,32 @@ function NotifySection({ s, set }) {
   );
 }
 
+// 설정 탭. 마지막에 본 탭은 창을 다시 열어도 유지한다(새로고침하면 처음으로)
+const TABS = [['look', '화면'], ['bg', '배경'], ['term', '터미널'], ['input', '입력'], ['notify', '알림'], ['account', '계정']];
+let lastTab = 'look';
+
+function Tabs({ tab, onChange }) {
+  const ref = useRef(null);
+  // 좁은 화면에서 탭 줄이 넘치면 고른 탭이 보이게 옮긴다
+  useEffect(() => { ref.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [tab]);
+  const onKeyDown = (e) => {
+    const i = TABS.findIndex(([id]) => id === tab);
+    const n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
+    if (n === undefined) return;
+    e.preventDefault();
+    const next = TABS[(n + TABS.length) % TABS.length][0];
+    onChange(next);
+    requestAnimationFrame(() => ref.current?.querySelector(`#set-tab-${next}`)?.focus());
+  };
+  return (
+    <div className="set-tabs" role="tablist" aria-label="설정 분류" ref={ref} onKeyDown={onKeyDown}>
+      {TABS.map(([id, label]) => (
+        <button key={id} id={`set-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls="set-panel" tabIndex={tab === id ? 0 : -1} className={tab === id ? 'on' : ''} onClick={() => onChange(id)}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
 const fmtTime = (t) => new Date(t).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
 export default function SettingsDialog({ me, onClose, onLogout }) {
@@ -203,6 +227,9 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
   const saveStatus = useSaveStatus();
   const keysOn = useKeybar(); // 덮어쓰기 여부 표시를 위해 구독
   const set = (patch) => updateSettings(patch);
+  const [tab, setTabState] = useState(lastTab);
+  const bodyRef = useRef(null);
+  const setTab = (id) => { lastTab = id; setTabState(id); if (bodyRef.current) bodyRef.current.scrollTop = 0; };
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -225,9 +252,11 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
           <button className="icon-btn" title="닫기" onClick={onClose}>×</button>
         </div>
 
-        <div className="set-body">
+        <Tabs tab={tab} onChange={setTab} />
+
+        <div className="set-body" id="set-panel" role="tabpanel" aria-labelledby={`set-tab-${tab}`} ref={bodyRef}>
+          {tab === 'look' && (
           <section>
-            <h3>터미널</h3>
             <Row label={isTouch ? '글꼴 크기 (PC)' : '글꼴 크기'}>
               <input type="range" min={10} max={24} step={1} value={s.fontSize} onChange={(e) => set({ fontSize: Number(e.target.value) })} aria-label="글꼴 크기" />
               <span className="set-val">{s.fontSize}px</span>
@@ -266,9 +295,6 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
             <Row label="커서 깜빡임">
               <Toggle label="커서 깜빡임" checked={s.cursorBlink} onChange={(v) => set({ cursorBlink: v })} />
             </Row>
-            <Row label="GPU 가속 (WebGL)" hint="출력이 많을 때 더 빠르게 그립니다. 지원하지 않거나 터미널이 많아 GPU가 모자라면 자동으로 기본 방식">
-              <Toggle label="GPU 가속" checked={s.gpu} onChange={(v) => set({ gpu: v })} />
-            </Row>
             <Row label="색 테마" wide>
               <div className="theme-pick">
                 {Object.entries(THEMES).map(([id, t]) => (
@@ -285,34 +311,11 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
               </div>
             </Row>
           </section>
+          )}
 
-          <BackgroundSection s={s} set={set} />
+          {tab === 'bg' && <BackgroundSection s={s} set={set} />}
 
-          <section>
-            <h3>스크롤백</h3>
-            <Row label="처음 불러올 줄 수" hint="터미널을 열 때 가져오는 이전 출력 (100–2000)">
-              <NumberInput value={s.initialLines} min={100} max={2000} step={10} onCommit={(v) => set({ initialLines: v })} />
-            </Row>
-            <Row label="위로 스크롤 시 더 불러올 줄 수" hint="맨 위에서 더 올릴 때 한 번에 가져오는 양 (200–5000)">
-              <NumberInput value={s.pageLines} min={200} max={5000} step={10} onCommit={(v) => set({ pageLines: v })} />
-            </Row>
-          </section>
-
-          <section>
-            <h3>입력</h3>
-            <Row label="모바일 키 바" hint={keybarOverridden() ? `이 기기에서 직접 ${keysOn ? '켬' : '끔'} — 설정을 고르면 설정을 따릅니다` : 'Esc·Tab·Ctrl·방향키 막대. 자동 = 터치 기기에서만'}>
-              <Seg value={s.keybar} onChange={(v) => { clearKeybarOverride(); set({ keybar: v }); }} options={[['auto', '자동'], ['always', '항상'], ['hidden', '숨김']]} />
-            </Row>
-            <Row label="밀어서 터미널 바꾸기" hint="터치 기기: 터미널 화면을 좌우로 밀면 목록 순서대로 이전·다음 터미널로">
-              <Toggle label="밀어서 터미널 바꾸기" checked={s.swipeSwitch} onChange={(v) => set({ swipeSwitch: v })} />
-            </Row>
-            <Row label="여러 줄 붙여넣기 확인" hint="줄바꿈이 든 텍스트를 붙여넣으면 보내기 전에 묻습니다">
-              <Toggle label="여러 줄 붙여넣기 확인" checked={s.pasteConfirm} onChange={(v) => set({ pasteConfirm: v })} />
-            </Row>
-          </section>
-
-          <NotifySection s={s} set={set} />
-
+          {tab === 'term' && (<>
           <section>
             <h3>새 터미널</h3>
             <Row label="기본 작업 폴더" hint="'새 터미널' 버튼에 쓰입니다. 비우면 홈 폴더, 없는 폴더도 홈 폴더" wide>
@@ -330,6 +333,41 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
             </Row>
           </section>
 
+          <section>
+            <h3>스크롤백</h3>
+            <Row label="처음 불러올 줄 수" hint="터미널을 열 때 가져오는 이전 출력 (100–2000)">
+              <NumberInput value={s.initialLines} min={100} max={2000} step={10} onCommit={(v) => set({ initialLines: v })} />
+            </Row>
+            <Row label="위로 스크롤 시 더 불러올 줄 수" hint="맨 위에서 더 올릴 때 한 번에 가져오는 양 (200–5000)">
+              <NumberInput value={s.pageLines} min={200} max={5000} step={10} onCommit={(v) => set({ pageLines: v })} />
+            </Row>
+          </section>
+
+          <section>
+            <h3>성능</h3>
+            <Row label="GPU 가속 (WebGL)" hint="출력이 많을 때 더 빠르게 그립니다. 지원하지 않거나 터미널이 많아 GPU가 모자라면 자동으로 기본 방식">
+              <Toggle label="GPU 가속" checked={s.gpu} onChange={(v) => set({ gpu: v })} />
+            </Row>
+          </section>
+          </>)}
+
+          {tab === 'input' && (
+          <section>
+            <Row label="모바일 키 바" hint={keybarOverridden() ? `이 기기에서 직접 ${keysOn ? '켬' : '끔'} — 설정을 고르면 설정을 따릅니다` : 'Esc·Tab·Ctrl·방향키 막대. 자동 = 터치 기기에서만'}>
+              <Seg value={s.keybar} onChange={(v) => { clearKeybarOverride(); set({ keybar: v }); }} options={[['auto', '자동'], ['always', '항상'], ['hidden', '숨김']]} />
+            </Row>
+            <Row label="밀어서 터미널 바꾸기" hint="터치 기기: 터미널 화면을 좌우로 밀면 목록 순서대로 이전·다음 터미널로">
+              <Toggle label="밀어서 터미널 바꾸기" checked={s.swipeSwitch} onChange={(v) => set({ swipeSwitch: v })} />
+            </Row>
+            <Row label="여러 줄 붙여넣기 확인" hint="줄바꿈이 든 텍스트를 붙여넣으면 보내기 전에 묻습니다">
+              <Toggle label="여러 줄 붙여넣기 확인" checked={s.pasteConfirm} onChange={(v) => set({ pasteConfirm: v })} />
+            </Row>
+          </section>
+          )}
+
+          {tab === 'notify' && <NotifySection s={s} set={set} />}
+
+          {tab === 'account' && (<>
           <CliSection />
 
           <section>
@@ -361,6 +399,7 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
               <ConfirmButton label="기본값으로 되돌리기" confirmLabel="한 번 더 누르면 되돌립니다" onConfirm={resetSettings} />
             </Row>
           </section>
+          </>)}
         </div>
       </div>
     </div>
@@ -380,7 +419,7 @@ function CliSection() {
         <span className="set-text">{list ? `${list.length}대` : ''}</span>
       </Row>
       {err && <Row label="기기"><span className="set-text err">{err}</span></Row>}
-            {list?.map((t) => (
+      {list?.map((t) => (
         <Row key={t.id} label={t.name} hint={`${t.platform} · 마지막 사용 ${fmtTime(t.lastUsedAt)} · 만료 ${fmtTime(t.expiresAt)}`}>
           <ConfirmButton label="취소" confirmLabel="한 번 더 누르면 취소" onConfirm={() => api.revokeCliToken(t.id).then(load, (e) => setErr(e.message))} />
         </Row>
