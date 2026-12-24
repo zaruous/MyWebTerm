@@ -203,6 +203,7 @@ function Tabs({ tab, onChange }) {
   // 좁은 화면에서 탭 줄이 넘치면 고른 탭이 보이게 옮긴다
   useEffect(() => { ref.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [tab]);
   const onKeyDown = (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return; // 브라우저 단축키(Alt+← 등)는 건드리지 않는다
     const i = TABS.findIndex(([id]) => id === tab);
     const n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
     if (n === undefined) return;
@@ -254,8 +255,9 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
 
         <Tabs tab={tab} onChange={setTab} />
 
+        {/* 탭을 바꿔도 구역은 그대로 둔다(숨기기만): 올리는 중·오류 표시, 입력 중인 값이 사라지지 않게 */}
         <div className="set-body" id="set-panel" role="tabpanel" aria-labelledby={`set-tab-${tab}`} ref={bodyRef}>
-          {tab === 'look' && (
+          <div hidden={tab !== 'look'}>
           <section>
             <Row label={isTouch ? '글꼴 크기 (PC)' : '글꼴 크기'}>
               <input type="range" min={10} max={24} step={1} value={s.fontSize} onChange={(e) => set({ fontSize: Number(e.target.value) })} aria-label="글꼴 크기" />
@@ -311,11 +313,11 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
               </div>
             </Row>
           </section>
-          )}
+          </div>
 
-          {tab === 'bg' && <BackgroundSection s={s} set={set} />}
+          <div hidden={tab !== 'bg'}><BackgroundSection s={s} set={set} /></div>
 
-          {tab === 'term' && (<>
+          <div hidden={tab !== 'term'}>
           <section>
             <h3>새 터미널</h3>
             <Row label="기본 작업 폴더" hint="'새 터미널' 버튼에 쓰입니다. 비우면 홈 폴더, 없는 폴더도 홈 폴더" wide>
@@ -349,9 +351,9 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
               <Toggle label="GPU 가속" checked={s.gpu} onChange={(v) => set({ gpu: v })} />
             </Row>
           </section>
-          </>)}
+          </div>
 
-          {tab === 'input' && (
+          <div hidden={tab !== 'input'}>
           <section>
             <Row label="모바일 키 바" hint={keybarOverridden() ? `이 기기에서 직접 ${keysOn ? '켬' : '끔'} — 설정을 고르면 설정을 따릅니다` : 'Esc·Tab·Ctrl·방향키 막대. 자동 = 터치 기기에서만'}>
               <Seg value={s.keybar} onChange={(v) => { clearKeybarOverride(); set({ keybar: v }); }} options={[['auto', '자동'], ['always', '항상'], ['hidden', '숨김']]} />
@@ -363,11 +365,11 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
               <Toggle label="여러 줄 붙여넣기 확인" checked={s.pasteConfirm} onChange={(v) => set({ pasteConfirm: v })} />
             </Row>
           </section>
-          )}
+          </div>
 
-          {tab === 'notify' && <NotifySection s={s} set={set} />}
+          <div hidden={tab !== 'notify'}><NotifySection s={s} set={set} /></div>
 
-          {tab === 'account' && (<>
+          <div hidden={tab !== 'account'}>
           <CliSection />
 
           <section>
@@ -399,7 +401,7 @@ export default function SettingsDialog({ me, onClose, onLogout }) {
               <ConfirmButton label="기본값으로 되돌리기" confirmLabel="한 번 더 누르면 되돌립니다" onConfirm={resetSettings} />
             </Row>
           </section>
-          </>)}
+          </div>
         </div>
       </div>
     </div>

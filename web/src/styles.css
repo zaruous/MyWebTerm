@@ -81,7 +81,14 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .item:hover { background: var(--hover); }
-.item.active { background: var(--active); }
+/* 지금 보고 있는 터미널: 강조색 배경 + 왼쪽 띠 + 굵은 이름(회색 배경만으로는 hover 와 구분이 안 됐다) */
+.item.active { background: #8ea2ff24; }
+.item.active:hover { background: #8ea2ff30; }
+.item.active::before {
+  content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--accent);
+}
+.item.active .item-name { color: #fff; font-weight: 600; }
+.item.active .item-sub { color: #a9b1d6; }
 .item.open:not(.active)::before {
   content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: #3a3a42;
 }
@@ -275,9 +282,9 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .dlg.settings { width: min(600px, 100%); height: min(680px, calc(var(--vvh, 100vh) - 32px)); max-height: none; padding: 12px 0 0; }
 .dlg.settings .dlg-head { padding: 0 10px 6px 16px; margin: 0; gap: 8px; }
 /* 설정 탭: 한 줄, 넘치면 옆으로 민다(스크롤 막대는 숨김) */
-.set-tabs { display: flex; flex: 0 0 auto; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border-soft); overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.set-tabs { display: flex; flex: 0 0 auto; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border-soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
 .set-tabs::-webkit-scrollbar { display: none; }
-.set-tabs button { flex: 0 0 auto; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--muted); padding: 8px 12px; font: inherit; white-space: nowrap; cursor: pointer; }
+.set-tabs button { flex: 0 0 auto; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); padding: 8px 12px; font: inherit; white-space: nowrap; cursor: pointer; }
 .set-tabs button:hover { color: var(--text); }
 .set-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 .set-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
@@ -358,6 +365,9 @@ select.dlg-input { appearance: auto; }
   .set-label { flex: 1 1 130px; }
   .set-ctl { flex-wrap: wrap; max-width: 100%; margin-left: auto; }
   .set-ctl .seg { flex-wrap: wrap; }
+  /* 세로로 쌓는 줄(wide)은 이름이 내용 높이만, 조작부는 전체 너비 */
+  .set-row.wide .set-label { flex: 0 0 auto; }
+  .set-row.wide .set-ctl { margin-left: 0; }
   .set-row.wide { flex-direction: column; align-items: stretch; gap: 6px; }
   .set-row.wide .set-ctl { flex: 1 1 auto; }
   .set-ctl input[type=range] { width: 120px; }
