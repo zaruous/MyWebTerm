@@ -59,6 +59,7 @@ export default function CliDialog({ onClose }) {
           <ul className="cli-hint">
             <li>빠져나오기: <b>Ctrl+]</b> — 터미널은 서버에서 계속 실행됩니다.</li>
             <li><code>webxterm ls</code> 목록 · <code>webxterm attach 2</code> 번호·이름으로 바로 · <code>webxterm new 이름</code> 새 터미널 · 짧은 이름 <code>wxt</code></li>
+            <li>업데이트: <code>webxterm update</code> (0.1.3 부터. 그 전 버전은 1번 설치 명령을 다시 실행)</li>
             <li>로그인한 기기는 설정 &gt; 터미널 CLI 에서 보고 취소할 수 있습니다.</li>
           </ul>
         </div>
