@@ -34,7 +34,21 @@ const timeZone = (v) => {
   try { new Intl.DateTimeFormat('en-US', { timeZone: v }); return v; } catch { return ''; }
 };
 
-// 명령 팔레트에 등록한 명령: [{ name, cmd, run }] 최대 50개. cmd 는 여러 줄(줄바꿈·탭)만 허용하고 나머지 제어 문자는 지운다.
+// workspace(터미널 목록·탭 배치·명령을 나누는 단위): [{ id, name }] 최대 20개. 기본 workspace(id '')는 목록에 넣지 않는다
+export const WORKSPACE_ID = /^[a-z0-9]{1,16}$/;
+const workspaces = (v) => {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const w of v) {
+    const name = str(40, '')(w?.name);
+    if (!name || typeof w.id !== 'string' || !WORKSPACE_ID.test(w.id) || out.some((x) => x.id === w.id)) continue;
+    out.push({ id: w.id, name });
+    if (out.length >= 20) break;
+  }
+  return out;
+};
+
+// 명령 팔레트에 등록한 명령: [{ name, cmd, run, ws }] 최대 50개(ws = workspace id, '' 기본, '*' 모두). cmd 는 여러 줄(줄바꿈·탭)만 허용하고 나머지 제어 문자는 지운다.
 // 서버는 실행하지 않는다 — 클라이언트가 고르면 그 터미널에 입력으로 보낼 뿐이다.
 const commands = (v) => {
   if (!Array.isArray(v)) return [];
@@ -44,7 +58,8 @@ const commands = (v) => {
     const cmd = c.cmd.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/\s+$/, '').slice(0, 1000);
     if (!cmd.trim()) continue;
     const name = str(60, '')(c.name) || cmd.split('\n')[0].slice(0, 60);
-    out.push({ name, cmd, run: c.run !== false });
+    const ws = c.ws === '*' || (typeof c.ws === 'string' && WORKSPACE_ID.test(c.ws)) ? c.ws : '';
+    out.push({ name, cmd, run: c.run !== false, ws });
     if (out.length >= 50) break;
   }
   return out;
@@ -95,6 +110,7 @@ export const SCHEMA = {
   quietEnd: hhmm('08:00'),
   timeZone, // 브라우저의 IANA 시간대(예: Asia/Seoul). 비었거나 모르는 값이면 '' → 서버 시간대
   commands,
+  workspaces,
   sessionOrder,
 };
 

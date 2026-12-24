@@ -47,6 +47,26 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .icon-btn { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
 
+.ws-bar { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 10px 8px; max-height: 40vh; overflow-y: auto; flex: 0 0 auto; }
+.ws-chip { display: inline-flex; max-width: 100%; border: 1px solid var(--border); border-radius: 999px; background: var(--elev); overflow: hidden; }
+.ws-chip button { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 4px 10px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.ws-chip button:hover { color: var(--text); background: var(--hover); }
+.ws-chip.on { border-color: #8ea2ff66; background: #8ea2ff24; }
+.ws-chip.on button { color: var(--text); }
+.ws-chip.over { border-color: var(--accent); background: #8ea2ff33; }
+.ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-count { color: var(--faint); font-size: 11px; }
+.ws-bell { flex: 0 0 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.ws-chip .ws-edit { flex: 0 0 auto; padding: 4px 9px 4px 3px; }
+.ws-add { padding: 4px 9px; border: 1px dashed var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.ws-add:hover { color: var(--text); background: var(--hover); }
+.ws-form { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 5px; }
+.ws-form input { flex: 1 1 100%; min-width: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; outline: none; }
+.ws-form input:focus { border-color: #3a3a42; }
+.ws-form .chip:disabled { opacity: .4; cursor: default; }
+.ws-form .chip.danger { color: var(--red); }
+@media (hover: none) and (pointer: coarse) { .ws-chip button, .ws-add { min-height: 36px; padding-left: 12px; padding-right: 12px; } .ws-form input { font-size: 16px; } .ws-form .chip { min-height: 36px; } }
+
 .new-row { display: flex; gap: 6px; margin: 4px 10px 8px; }
 .new-more {
   display: grid; place-items: center; width: 36px; flex: 0 0 36px; border: 1px solid var(--border); border-radius: var(--radius);

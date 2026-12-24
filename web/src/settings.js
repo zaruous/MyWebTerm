@@ -40,7 +40,8 @@ export const DEFAULTS = {
   quietStart: '22:00',
   quietEnd: '08:00',
   timeZone: '', // 집중 시간을 계산할 시간대(IANA). 집중 시간을 고칠 때 이 기기의 시간대를 넣는다
-  commands: [], // 명령 팔레트에 등록한 명령 [{ name, cmd, run }] (run = 바로 실행, 아니면 입력만)
+  commands: [], // 명령 팔레트에 등록한 명령 [{ name, cmd, run, ws }] (run = 바로 실행, 아니면 입력만 · ws = workspace id, '' 기본, '*' 모두)
+  workspaces: [], // [{ id, name }] 기본 workspace 는 빼고 (workspace.js)
   sessionOrder: [], // 사이드 패널 터미널 순서(세션 id). 없는 터미널은 만든 순서로 뒤에 붙는다
 };
 
@@ -187,14 +188,16 @@ async function flush() {
   }
   notify();
 }
-// 배경 이미지·등록한 명령은 지우지 않는다(bgVersion 은 서버가 관리)
-export const resetSettings = () => { const { bgVersion, commands, sessionOrder, ...rest } = DEFAULTS; updateSettings(rest); };
+// 배경 이미지·등록한 명령·workspace 는 지우지 않는다(bgVersion 은 서버가 관리)
+export const resetSettings = () => { const { bgVersion, commands, workspaces, sessionOrder, ...rest } = DEFAULTS; updateSettings(rest); };
 
 // 서버가 돌려준 설정을 받아들인다(아직 안 보낸 변경은 유지)
 function adopt(saved) {
   current = { ...merge(saved), ...dirty };
   notify();
 }
+// 다른 기기가 바꾼 설정을 다시 받는다(모르는 workspace 의 터미널이 나타났을 때)
+export const reloadSettings = () => api.getSettings().then(adopt).catch(() => {});
 export async function uploadBackground(file) {
   const saved = await api.uploadBackground(file);
   adopt(saved);

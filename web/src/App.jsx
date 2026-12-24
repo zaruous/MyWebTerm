@@ -8,13 +8,15 @@ import Sidebar from './Sidebar.jsx';
 import NewSessionDialog from './NewSessionDialog.jsx';
 import SettingsDialog from './SettingsDialog.jsx';
 import CliDialog from './CliDialog.jsx';
-import { loadSettings, getSettings, useSettings, bgActive, bgUrl, themeOf, withAlpha, orderSessions } from './settings.js';
+import { isTouch, loadSettings, reloadSettings, settingsReady, getSettings, useSettings, bgActive, bgUrl, themeOf, withAlpha, orderSessions } from './settings.js';
+import { currentWorkspace, useWorkspace, switchWorkspace, workspaceOf, workspaceName, allWorkspaces, isKnown } from './workspace.js';
 import { useKeybar, toggleKeybar } from './KeyBar.jsx';
 import { api, wsUrl, rememberCwd, checkAuth, logout } from './api.js';
 import { onWake, PROBE_MS } from './wake.js';
 import { setViewSocket, setVisibleTerminals, setUnread, useUnread, ack, beep, initPush, releasePush, takeOpenRequest, setOpener } from './notify.js';
 
 const LAYOUT_KEY = 'webxterm.layout.v1';
+const layoutKey = (ws) => (ws ? `${LAYOUT_KEY}.${ws}` : LAYOUT_KEY); // workspace 마다 탭·분할 배치를 따로 둔다
 
 // 홈 화면 앱 설치(PWA): 브라우저가 설치할 수 있다고 알려 주면(beforeinstallprompt, 안드로이드 크롬·PC 크롬/엣지)
 // 이벤트를 잡아 두었다가 명령 팔레트의 '앱으로 설치'에서 띄운다. 이미 앱으로 열었으면 항목을 숨긴다.
@@ -122,7 +124,8 @@ const quickNew = () => {
 // 좌우로 밀어 터미널 바꾸기: 사이드 패널 순서대로 이전·다음 터미널(App 이 open 을 채운다)
 const swipeHost = {
   target: (fromId, dir) => {
-    const list = orderSessions(sessionsRef.current, getSettings().sessionOrder);
+    const ws = currentWorkspace();
+    const list = orderSessions(sessionsRef.current.filter((x) => workspaceOf(x) === ws), getSettings().sessionOrder);
     const i = list.findIndex((x) => x.id === fromId);
     return i < 0 ? null : list[i + dir] || null;
   },
@@ -309,7 +312,11 @@ export default function App() {
   const keys = useKeybar();
   const st = useSettings();
   const bgOn = bgActive(st);
-  const restored = useRef(false);
+  const ws = useWorkspace();
+  const shownWs = useRef(null); // 도킹 영역에 지금 펼쳐 둔 workspace(null = 아직 복원 전이거나 바꾸는 중)
+  const pendingOpen = useRef(null); // 다른 workspace 의 터미널을 열 때: 전환이 끝나면 열 세션 id
+  const [ready, setReady] = useState(false); // 설정(workspace 목록)을 받은 뒤에 복원한다
+  useEffect(() => { settingsReady.then(() => setReady(true)); }, []);
   sidebarStore.set = setSidebarOpen;
   useEffect(() => { sidebarStore.open = sidebarOpen; for (const f of sidebarStore.subs) f(sidebarOpen); }, [sidebarOpen]);
   sessionsRef.current = sessions || [];
@@ -325,7 +332,7 @@ export default function App() {
     const d = e.api;
     setDock(d);
     d.onDidLayoutChange(() => {
-      if (restored.current) localStorage.setItem(LAYOUT_KEY, JSON.stringify(d.toJSON()));
+      if (shownWs.current !== null) localStorage.setItem(layoutKey(shownWs.current), JSON.stringify(d.toJSON()));
       syncOpen(d);
     });
     d.onDidActivePanelChange(() => syncOpen(d));
@@ -341,6 +348,8 @@ export default function App() {
     if (!dock) return;
     ack(id);
     const s = sessionsRef.current.find((x) => x.id === id);
+    // 다른 workspace 의 터미널(알림·푸시로 엶)이면 그 workspace 로 바꾼 뒤 연다
+    if (s && workspaceOf(s) !== shownWs.current) { pendingOpen.current = id; switchWorkspace(workspaceOf(s)); return; }
     const existing = dock.getPanel(id);
     if (existing && !where.direction && !where.group) { existing.api.setActive(); return; }
     if (existing) existing.api.close();
@@ -353,7 +362,7 @@ export default function App() {
 
   const createSession = useCallback(async (where = {}) => {
     let s;
-    try { s = await api.create({ cwd: where.cwd, name: where.name }); }
+    try { s = await api.create({ cwd: where.cwd, name: where.name, workspace: currentWorkspace() }); }
     catch (e) { alert(`터미널을 만들지 못했습니다: ${e.message}`); return; }
     // 이벤트 소켓보다 먼저 도착할 수 있으므로 직접 반영
     sessionsRef.current = [...sessionsRef.current.filter((x) => x.id !== s.id), s];
@@ -421,6 +430,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
+  const moveSession = (id, to) => {
+    const s = sessionsRef.current.find((x) => x.id === id);
+    if (!s || workspaceOf(s) === to) return;
+    api.move(id, to).catch((e) => alert(`옮기지 못했습니다: ${e.message}`));
+  };
+
   // 팔레트의 앱 동작과 터미널 목록
   const paletteActions = () => {
     const group = dock?.activeGroup;
@@ -457,8 +472,14 @@ export default function App() {
         list.push({ id: `pv-${p.port}`, label: `미리보기 열기: localhost:${p.port}`, hint: '내 터미널에서 실행 중인 개발 서버', keywords: 'preview 미리보기 web port 웹', run: done(() => openPreview(p)) });
       }
     }
+    const activeSession = sessionsRef.current.find((s) => s.id === activeId);
+    for (const w of allWorkspaces()) {
+      if (w.id === ws) continue;
+      list.push({ id: `ws-${w.id}`, label: `workspace 전환: ${w.name}`, keywords: 'workspace switch 워크스페이스 전환', run: done(() => switchWorkspace(w.id)) });
+      if (activeSession) list.push({ id: `mv-${w.id}`, label: `이 터미널을 workspace로 옮기기: ${w.name}`, hint: activeSession.name, keywords: 'workspace move 워크스페이스 이동', run: done(() => moveSession(activeId, w.id)) });
+    }
     for (const s of sessionsRef.current) {
-      if (s.id === activeId) continue;
+      if (s.id === activeId || workspaceOf(s) !== ws) continue;
       list.push({ id: `open-${s.id}`, label: `터미널로 이동: ${s.name}`, hint: s.cwd, keywords: 'open switch terminal', run: done(() => openSession(s.id)) });
     }
     return list;
@@ -481,40 +502,61 @@ export default function App() {
     return () => { vv.removeEventListener('resize', apply); vv.removeEventListener('scroll', apply); };
   }, []);
 
-  // 저장된 레이아웃 복원: 세션 목록을 받은 뒤 1회
+  // workspace 의 탭 배치 펼치기: 처음 복원(세션 목록·설정을 받은 뒤)과 workspace 전환이 같은 길을 쓴다
   useEffect(() => {
-    if (!dock || !sessions || restored.current) return;
-    const ids = new Set(sessions.map((s) => s.id));
+    if (!dock || !sessions || !ready || shownWs.current === ws) return;
+    const first = shownWs.current === null;
+    if (!first && isKnown(shownWs.current)) localStorage.setItem(layoutKey(shownWs.current), JSON.stringify(dock.toJSON()));
+    shownWs.current = null; // 바꾸는 동안의 중간 배치는 저장하지 않는다
+    const ids = new Set(sessions.filter((s) => workspaceOf(s) === ws).map((s) => s.id));
     try {
-      const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null');
+      const saved = JSON.parse(localStorage.getItem(layoutKey(ws)) || 'null');
       if (saved) {
         dock.fromJSON(saved);
         for (const p of [...dock.panels]) if (!ids.has(p.id) && !isPreview(p.id)) p.api.close();
         for (const p of dock.panels.filter((x) => isPreview(x.id)).slice(1)) p.api.close(); // 미리보기는 하나만
-      }
+      } else if (!first) dock.clear();
     } catch { dock.clear(); }
-    restored.current = true;
+    shownWs.current = ws;
     syncOpen(dock);
+    const next = pendingOpen.current;
+    pendingOpen.current = null;
+    if (next) openSession(next);
+    if (!first) {
+      // PC: 전환하면 바로 입력할 수 있게(터치 기기는 키보드가 올라오므로 하지 않는다)
+      if (!isTouch) setTimeout(() => terminals.get(dock.activePanel?.id)?.focus(), 50);
+      return;
+    }
     // 알림을 눌러 들어왔으면 그 터미널을 연다
     const open = (id) => { if (sessionsRef.current.some((s) => s.id === id)) openSession(id); };
     setOpener(open);
     const wanted = takeOpenRequest();
     if (wanted) open(wanted);
-  }, [dock, sessions, syncOpen, openSession]);
+  }, [dock, sessions, ready, ws, syncOpen, openSession]);
+
+  // 다른 기기에서 만든 workspace 의 터미널이 나타나면 workspace 목록을 다시 받는다(id 마다 한 번)
+  const askedWs = useRef(new Set());
+  useEffect(() => {
+    if (!ready) return;
+    const unknown = (sessions || []).map((s) => s.workspace).filter((id) => !isKnown(id) && !askedWs.current.has(id));
+    if (!unknown.length) return;
+    for (const id of unknown) askedWs.current.add(id);
+    reloadSettings();
+  }, [sessions, ready]);
 
   useEffect(() => { if (sessions) setUnread(sessions.filter((s) => s.bellAt).map((s) => s.id)); }, [sessions]);
 
-  // 이름 변경 반영 / 사라진 세션 패널 닫기
+  // 이름 변경 반영 / 사라졌거나 다른 workspace 로 옮긴 세션 패널 닫기
   useEffect(() => {
-    if (!dock || !sessions || !restored.current) return;
+    if (!dock || !sessions || shownWs.current !== ws) return;
     const byId = new Map(sessions.map((s) => [s.id, s]));
     for (const p of [...dock.panels]) {
       if (isPreview(p.id)) continue;
       const s = byId.get(p.id);
-      if (!s) p.api.close();
+      if (!s || workspaceOf(s) !== ws) p.api.close();
       else if (p.title !== s.name) p.api.setTitle(s.name);
     }
-  }, [dock, sessions]);
+  }, [dock, sessions, ws, st.workspaces]);
 
   const onDidDrop = useCallback((e) => {
     const id = e.nativeEvent instanceof DragEvent ? e.nativeEvent.dataTransfer?.getData(DRAG_MIME) : null;
@@ -527,6 +569,8 @@ export default function App() {
       {bgOn && st.bgScope === 'app' && <Backdrop s={st} />}
       <Sidebar
         sessions={sessions}
+        workspace={ws}
+        onMove={moveSession}
         activity={activity}
         online={online}
         user={me?.authEnabled ? me.user : null}

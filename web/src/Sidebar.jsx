@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useSettings, updateSettings, orderSessions } from './settings.js';
+import { workspaceOf } from './workspace.js';
+import WorkspaceBar from './WorkspaceBar.jsx';
 
 function ago(t, now) {
   const s = Math.max(0, Math.round((now - t) / 1000));
@@ -142,20 +144,24 @@ function Item({ s, active, open, busy, now, dragMime, drop, dragging, onOpen, on
   );
 }
 
-export default function Sidebar({ sessions, activity, online, activeId, openIds, dragMime, onOpen, onCreate, onCreateAt, onRename, onKill, onClose, onSettings, onDownload, user, onLogout, preview, onOpenPreview }) {
+export default function Sidebar({ sessions: all, workspace, onMove, activity, online, activeId, openIds, dragMime, onOpen, onCreate, onCreateAt, onRename, onKill, onClose, onSettings, onDownload, user, onLogout, preview, onOpenPreview }) {
   const [now, setNow] = useState(Date.now());
   const [q, setQ] = useState('');
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 2000); return () => clearInterval(t); }, []);
 
   // 순서: 사용자가 정한 순서(sessionOrder, PC·휴대폰 공유) → 거기 없는 터미널은 만든 순서로 뒤에
   const { sessionOrder } = useSettings();
+  const sessions = all && all.filter((s) => workspaceOf(s) === workspace); // 지금 workspace 의 터미널만
   const ordered = orderSessions(sessions, sessionOrder);
   const [drop, setDrop] = useState(null); // 놓을 자리 표시 { id, after }
   const [dragId, setDragId] = useState(null);
   const moveTo = (id, targetId, after) => {
     setDrop(null); setDragId(null);
     const next = reorder(ordered.map((s) => s.id), id, targetId, after);
-    if (next) updateSettings({ sessionOrder: next });
+    if (!next) return;
+    // 다른 workspace 터미널의 순서는 그대로 뒤에 남긴다
+    const others = orderSessions(all, sessionOrder).map((s) => s.id).filter((x) => !next.includes(x));
+    updateSettings({ sessionOrder: [...next, ...others] });
   };
   const onDropHint = (d, drag) => {
     if (drag !== undefined) setDragId(drag);
@@ -197,6 +203,8 @@ export default function Sidebar({ sessions, activity, online, activeId, openIds,
           <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
         </button>
       </header>
+
+      <WorkspaceBar sessions={all} dragMime={dragMime} onMove={(id, to) => { setDrop(null); setDragId(null); onMove(id, to); }} />
 
       <div className="new-row">
         <button className="new-btn" onClick={onCreate} title="새 터미널 (설정의 기본 작업 폴더, 없으면 홈 폴더)">
